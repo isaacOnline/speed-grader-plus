@@ -1,0 +1,21 @@
+{
+  "course_id": 123456,
+  "name": "STAT 101: Example course",
+  "late_policies": [
+    {
+      "applies_to": [
+        "Homework"
+      ],
+      "late_days": 3,
+      "penalty_per_day": 0.1,
+      "zero_after_days": 5
+    },
+    {
+      "applies_to": [
+        "Labs"
+      ],
+      "grace_minutes": 15,
+      "penalty_once": 0.5
+    }
+  ]
+}

@@ -1,0 +1,3544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speed Grader Plus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+<script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<style>
+  /* VOICE work: a grading desk used for hours at a time
+     IDEA an engineering datasheet: a cobalt title strip, then exact white panels on one grid
+     PICTURE the response being graded, large in the middle, with the key and deductions beside it
+     COLOUR faintly blue ground, white panels, near-black ink, cobalt leading; red for points off, amber for the AI
+     TYPE Space Grotesk for titles and figures, Inter for everything else
+     LAYOUT strip on top; key | response | deductions on a laptop */
+  :root {
+    --bg: #f3f5fa; --panel: #ffffff; --head: #eef1f8; --code-bg: #f6f8fc; --text: #0d1220; --muted: #5f6678;
+    --border: #dde2ee; --rule: #c5ccdc; --accent: #1240e0; --accent-ink: #0b2fb0; --accent-bg: #eaf0ff; --strip: #1240e0;
+    --ok: #137a3a; --warn: #9a5b00; --warn-bg: #fff4dc; --err: #c0261b; --err-bg: #fdecea;
+    --tag: #6b4fbb; --tag-bg: #f1edfb; --changed: #0e7490; --changed-bg: #e3f4f7; --html: #5a5fc8;
+    /* What a correct response needs, each in its own color (in the key, the AI's tags, and the quotes they found) */
+    --need-0: #1d5fd6; --need-1: #157a3c; --need-2: #7a3fc4; --need-3: #0b7f86; --need-4: #b45400; --need-5: #b8327a;
+    --display: "Space Grotesk", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0a0d18; --panel: #121726; --head: #182035; --code-bg: #0e1322; --text: #eef1f8; --muted: #9aa3b8;
+      --border: #262e45; --rule: #39425e; --accent: #7b9bff; --accent-ink: #a9bdff; --accent-bg: #18224a; --strip: #1033b8;
+      --ok: #5fd68a; --warn: #f2b04c; --warn-bg: #33270f; --err: #ff8b80; --err-bg: #3a1d1c;
+      --tag: #b9a5f5; --tag-bg: #2e2840; --changed: #5ccfe6; --changed-bg: #13323a; --html: #a3a8ff;
+      --need-0: #7ea6ff; --need-1: #5fd68a; --need-2: #c39bff; --need-3: #4fd1d9; --need-4: #ffa95c; --need-5: #ff8fc8;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.5 Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  h1 { font: 600 17px/1.2 var(--display); letter-spacing: -0.01em; margin: 0; }
+  h2 { font: 600 16px/1.2 var(--display); letter-spacing: -0.01em; margin: 0; }
+  button {
+    font: inherit; font-size: 13px; font-weight: 500; padding: 5px 12px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--rule); background: var(--panel); color: var(--text);
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-ink); border-color: var(--accent-ink); color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  input, textarea {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 5px; padding: 4px 7px;
+  }
+  kbd { font: 500 11px ui-monospace, monospace; padding: 0 4px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--panel); color: var(--muted); }
+  a { color: var(--accent); }
+  img { max-width: 100%; }
+  .muted { color: var(--muted); font-size: 12px; }
+  td, .num { font-variant-numeric: tabular-nums; }
+  .late { color: var(--warn); }
+  .ok { color: var(--ok); }
+  .chip { font-size: 11px; padding: 0 7px; border: 1px solid currentColor; border-radius: 999px; }
+
+  /* ---- Home: assignments, pulling, and AI grading ---- */
+  #home > header, #student > header {
+    display: flex; align-items: center; gap: 12px; padding: 12px 24px; background: var(--strip); color: #fff;
+  }
+  #home > header .muted, #student > header .muted { color: rgb(255 255 255 / 72%); }
+  #home > header button { background: transparent; border-color: rgb(255 255 255 / 45%); color: #fff; }
+  #home > header button:hover:not(:disabled) { border-color: #fff; color: #fff; background: rgb(255 255 255 / 10%); }
+  #home > header button.primary { background: #fff; border-color: #fff; color: var(--strip); }
+  #home > header button.primary:hover:not(:disabled) { background: #e6ecff; color: var(--strip); }
+  #course { margin-right: auto; }
+  #log-box { margin: 12px 20px 0; }
+  #log {
+    max-height: 260px; overflow: auto; margin: 8px 0 0; padding: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap;
+  }
+  #home main, #student main { padding: 20px 24px 60px; }
+  /* A student's page: their lateness on every assignment */
+  #student-back { font-size: 18px; line-height: 1; padding: 2px 6px; text-decoration: none; color: rgb(255 255 255 / 72%); }
+  #student-back:hover { color: #fff; }
+  #student-summary { margin-right: auto; color: rgb(255 255 255 / 80%); }
+  table.list tr.used td { background: var(--warn-bg); }
+  table.list tr.penalized td { background: var(--err-bg); }
+  .late-days a, .notice a.student { color: inherit; }
+  table.list { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  table.list th, table.list td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  table.list tbody tr:last-child td { border-bottom: 0; }
+  table.list th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--head); border-bottom-color: var(--rule); white-space: nowrap; }
+  :is(#home, #student) table.list td:first-child > a:first-child { color: var(--text); font-weight: 600; text-decoration: none; }
+  :is(#home, #student) table.list td:first-child > a:first-child:hover { color: var(--accent-ink); text-decoration: underline; }
+  table.list td.due { white-space: nowrap; color: var(--muted); }
+  table.list tr.empty td { color: var(--muted); }
+  /* Home: things that need you, e.g. students over their late days, or comments from students to review */
+  #notices { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+  .notice { flex: 1 1 340px; padding: 10px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); box-shadow: inset 3px 0 var(--warn); }
+  .notice > strong { font-weight: 600; }
+  .notice ul { margin: 4px 0 0; padding-left: 18px; }
+  /* A table for each kind of assignment (problem sets, labs, other), with the same column widths */
+  .home-section { margin-bottom: 26px; }
+  .home-section h2 { margin: 0 0 8px; font-size: 20px; }
+  .home-section h2 .muted { margin-left: 4px; font: 500 13px Inter, system-ui, sans-serif; }
+  #assignments table.list { table-layout: fixed; }
+  #assignments .c-name { width: 20%; }
+  #assignments .c-due { width: 10%; }
+  #assignments .c-sub { width: 7%; }
+  #assignments .c-rev { width: 15%; }
+  #assignments .c-ai { width: 15%; }
+  #assignments .c-act { width: 33%; }
+  #assignments .actions { flex-wrap: wrap !important; }
+  .home-toggles { display: flex; flex-wrap: wrap; gap: 6px 24px; }
+  .home-toggles button { padding: 0; border: 0; background: none; font-size: 12.5px; color: var(--accent-ink); }
+  .home-toggles button:hover:not(:disabled) { color: var(--accent-ink); text-decoration: underline; }
+  .chip.comments { display: inline-block; margin-left: 6px; border: 0; background: var(--warn-bg); color: var(--warn) !important; font-weight: 600 !important; text-decoration: none; white-space: nowrap; }
+  /* Students' comments on their submissions */
+  .star { color: var(--warn); margin-right: 4px; }
+  .student-comments { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
+  .student-comment { padding: 6px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); }
+  .student-comment.unreviewed { background: var(--warn-bg); border-color: var(--warn); }
+  .student-comment .text { white-space: pre-wrap; }
+  .student-comment .meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .student-comment .meta button { padding: 0 8px; font-size: 12px; }
+  .student-comment .review-comment.done, .student-comment .use-comment.done { color: var(--ok); border-color: var(--ok); }
+  .student-comment .files { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+  .replace-actions { display: flex; gap: 6px; margin-top: 4px; }
+  .replace-actions button { padding: 0 8px; font-size: 12px; }
+  #upload-body { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+  #upload-body label { display: flex; flex-direction: column; gap: 4px; }
+  #upload-dialog { width: min(520px, 92vw); }
+  .late-days.over { color: var(--err); font-weight: 600; }
+  .late-days select { padding: 0 4px; font-size: 12px; }
+  /* Submissions: a row opens the student's whole notebook */
+  table.list tr.student-row { cursor: pointer; }
+  table.list tr.student-row:hover td { background: var(--head); }
+  .student-link { font-weight: 600; color: inherit; text-decoration: none; }
+  .student-link:hover { text-decoration: underline; }
+  table.list td button { padding: 3px 12px; font-size: 13px; }
+  .ai-cell button { margin-left: 6px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  table.list td .actions button { padding: 4px 10px; font-size: 12.5px; white-space: nowrap; }
+  #home table.list td:first-child { min-width: 200px; }
+  #home table.list td:last-child .actions { flex-wrap: nowrap; }
+  #home .ai-cell :is(.muted, .late), #home td.num { white-space: nowrap; }
+
+  /* Pushing grades */
+  dialog {
+    width: min(920px, 92vw); max-height: 88vh; padding: 0; overflow: hidden;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
+  }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgb(0 0 0 / 35%); }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  #push-body, #files-body { flex: 1; overflow: auto; padding: 14px 18px; }
+  #push-body h3, #files-body h3 { font-size: 14px; margin: 16px 0 8px; }
+  #push-log, #files-log {
+    margin: 0 18px 12px; max-height: 180px; overflow: auto; padding: 10px; white-space: pre-wrap;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.5 ui-monospace, monospace;
+  }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
+  .push-bad { padding: 10px 12px; border-radius: 6px; }
+  .push-bad { border: 1px solid var(--err); background: var(--err-bg); color: var(--err); }
+  .push-bad ul { margin: 6px 0 0; padding-left: 18px; }
+  .push-comment { white-space: pre-wrap; }
+  /* The push dialog: a work table, numbers in their own aligned columns, the rows you'll post tinted */
+  #push-dialog { width: min(1080px, 94vw); }
+  #push-title span { color: var(--muted); font-weight: 400; }
+  .push-summary { display: flex; gap: 22px; font-size: 12px; color: var(--muted); }
+  .push-summary div { text-align: right; }
+  .push-summary b { display: block; font-size: 20px; line-height: 1.1; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  .push-summary .to-post b { color: var(--accent); }
+  .push-section { margin: 0 0 26px; }
+  .push-section h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px !important; font-size: 14px !important; }
+  .push-section .note { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); max-width: 75ch; }
+  table.push-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .push-table th { position: sticky; top: -14px; z-index: 1; background: var(--panel); text-align: left; padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid color-mix(in srgb, var(--text) 35%, transparent); white-space: nowrap; }
+  .push-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .push-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .push-table .post { width: 64px; text-align: center; }
+  .push-table .post label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .push-table .push-comment { white-space: normal; }
+  .push-table .push-comment select + .formatted { margin-top: 4px; }
+  .push-table input[type=checkbox] { width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
+  .push-table tr.posting td { background: var(--accent-bg); }
+  .push-table tr.group td { padding: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom-color: color-mix(in srgb, var(--text) 35%, transparent); }
+  .push-table .was { color: var(--muted); }
+  .push-table select { font: inherit; font-size: 12.5px; padding: 2px 4px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 5px; }
+  .push-table .your-comments { margin-top: 3px; font-size: 12px; color: var(--muted); text-decoration: underline dotted; cursor: help; }
+  .push-set-all { margin-left: 6px; font-weight: normal; }
+  .posted-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--err); background: var(--err-bg); }
+  /* A comment shows its first two lines; click it to read the rest */
+  .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+  .clamp.open { display: block; }
+  .push-empty { padding: 40px 0; text-align: center; color: var(--muted); }
+  .push-note { margin-right: auto; align-self: center; font-size: 12.5px; color: var(--muted); }
+  .push-note.warn { color: var(--err); }
+  /* The comment as Canvas will show it (escaped, and formatted by the app: bold labels and line breaks) */
+  .push-comment .formatted { white-space: normal; }
+  .progress { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .progress .bar { flex: 1; height: 6px; overflow: hidden; border-radius: 999px; background: var(--head); }
+  .progress .muted { white-space: nowrap; }
+  .progress .bar span { display: block; height: 100%; background: var(--accent); }
+  .progress.ok .bar span { background: var(--ok); }
+  .progress.ok .muted { color: var(--ok); }
+  .ai-cell.err { color: var(--err); }
+
+  /* ---- Assignment: one compact sticky bar, then the problem's statement ---- */
+  #grader { padding: 0 24px 60px; }
+  #sticky { position: sticky; top: 0; z-index: 2; margin: 0 -24px; padding: 9px 24px; background: var(--strip); color: #fff; }
+  #sticky .muted { color: rgb(255 255 255 / 72%); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  #back { font-size: 18px; line-height: 1; padding: 2px 6px; text-decoration: none; color: rgb(255 255 255 / 72%); }
+  #back:hover { color: #fff; }
+  #assignment-name { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 6px; }
+  #tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .bar .spacer { flex: 1; }
+  .tab { padding: 3px 10px; font-size: 13px; border-color: transparent; background: transparent; color: rgb(255 255 255 / 78%); }
+  .tab:hover:not(:disabled) { border-color: rgb(255 255 255 / 45%); color: #fff; }
+  .tab.reviewed { color: #fff; }
+  .tab.active, .tab.active:hover:not(:disabled) { background: #fff; border-color: #fff; color: var(--strip); font-weight: 600; }
+  #toggle-statement, #close-notebook { border-color: rgb(255 255 255 / 45%); color: #fff; }
+  #ai-status { font-size: 12px; }
+  /* The problem and its answer key (or without one, the problem), on the left, pinned below the sticky header */
+  #statement {
+    position: sticky; top: calc(var(--sticky-h, 0px) + 20px); margin-top: 20px;
+    max-height: calc(100vh - var(--sticky-h, 0px) - 40px); overflow: auto;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  #statement .box {
+    padding: 10px 16px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: inset 3px 0 var(--accent);
+  }
+  /* The problem as the key copies it, apart from the answer */
+  #statement .box.question { box-shadow: inset 3px 0 var(--rule); }
+  #statement .col-label { margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--accent-ink); }
+  #statement .question .col-label { color: var(--muted); }
+  /* Its grading notes, between the two */
+  #statement .box.grading { box-shadow: inset 3px 0 var(--warn); }
+  #statement .grading .col-label { color: var(--warn); }
+  #statement pre.code { background: var(--code-bg); }
+  #statement .needs { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--accent); }
+  #statement .needs ul { margin: 4px 0 0; padding-left: 20px; }
+  #statement .context { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px dashed var(--accent); }
+  #statement .solutions { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--accent); }
+  #statement .solutions > * + * { margin-top: 8px; }
+  #statement :is(.context, .solutions) > summary { cursor: pointer; font-size: 12px; color: var(--accent); }
+
+  /* The answer key on the left, responses in the middle, deductions panel on the right (both pinned below the sticky
+     header) */
+  .problem-layout {
+    display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr) 320px; gap: 20px; align-items: start;
+  }
+  .problem-layout.no-key { grid-template-columns: minmax(0, 1fr) 340px; }
+  .responses { display: flex; flex-direction: column; gap: 12px; padding-top: 20px; }
+  .response {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+    scroll-margin-top: calc(var(--sticky-h, 0px) + 12px);
+  }
+  .response.blank { border-style: dashed; }
+  .response.selected { border-color: var(--rule); box-shadow: 0 1px 2px rgb(13 18 32 / 6%); }
+  /* One response at a time: the selected one, coming in from the side it's on */
+  .responses .response:not(.selected) { display: none; }
+  .from-below { animation: from-below 0.18s ease-out; }
+  .from-above { animation: from-above 0.18s ease-out; }
+  .from-right { animation: from-right 0.15s ease-out; }
+  .from-left { animation: from-left 0.15s ease-out; }
+  @keyframes from-below { from { opacity: 0.3; transform: translateY(40px) scaleY(0.97); } }
+  @keyframes from-above { from { opacity: 0.3; transform: translateY(-40px) scaleY(0.97); } }
+  @keyframes from-right { from { opacity: 0.4; transform: translateX(30px); } }
+  @keyframes from-left { from { opacity: 0.4; transform: translateX(-30px); } }
+  /* Which problem a response is to (in the text colour: blue is the answer key's) */
+  .response .problem-title {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; font: 600 18px/1.2 var(--display); letter-spacing: -0.01em;
+    border-bottom: 1px solid var(--border);
+  }
+  .response .problem-title button { font-family: Inter, system-ui, sans-serif; letter-spacing: 0; }
+  /* Above and below it, a dot for this student's responses to the problems before and after: click it, press ↑ / ↓
+     at the top / bottom, or keep scrolling past the top / bottom, to go there. While scrolling past, it fills up.
+     ← / → (and the buttons above) go to other students' responses to this problem. */
+  .card-nav { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .card-nav .students { display: flex; align-items: center; gap: 10px; align-self: stretch; }
+  .card-nav .students .pos { flex: 1; text-align: center; font-size: 12px; }
+  .card-nav .students button { padding: 3px 12px; font-size: 13px; }
+  .edge-dot {
+    display: flex; align-items: center; gap: 8px; align-self: center; padding: 4px 12px; font-size: 12px;
+    color: var(--muted); background: none; border: none;
+  }
+  .edge-dot:disabled { opacity: 0.35; cursor: default; }
+  .edge-dot .dot {
+    --pull: 0; width: calc(10px + 12px * var(--pull)); height: calc(10px + 12px * var(--pull)); border-radius: 50%;
+    border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) calc(var(--pull) * 100%), transparent);
+    transition: width 0.08s, height 0.08s;
+  }
+  .edge-dot:not(:disabled):hover { color: var(--text); }
+  .review-btn { padding: 1px 9px; font-size: 12px; }
+  .problem-title .ec { font-size: 12px; font-weight: 400; }
+  .response.reviewed .review-btn { color: var(--ok); border-color: var(--ok); }
+  #filter-banner {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px;
+    background: var(--warn-bg); border: 1px solid var(--warn);
+  }
+  #filter-banner .what { flex: 1; }
+  #filter-banner button { padding: 2px 10px; font-size: 13px; }
+  .response > header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 14px;
+    background: var(--head); border-bottom: 1px solid var(--border);
+  }
+  .response .alias { font-weight: 600; font-size: 14px; }
+  .response > header { cursor: pointer; }
+  .response > header:hover .alias { text-decoration: underline; }
+  .aside-btn { padding: 1px 9px; font-size: 12px; }
+  .response.set-aside .aside-btn { color: var(--warn); border-color: var(--warn); }
+  .chip.flag { color: var(--err); }
+  .chip.html-chip { color: var(--html); }
+  .from-html { padding-left: 10px; border-left: 3px solid var(--html); }
+  .source-bar { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 6px; font-size: 12px;
+    background: color-mix(in srgb, var(--html) 12%, transparent); color: var(--html); }
+  .source-bar span { flex: 1; }
+  .source-bar button { padding: 1px 9px; font-size: 12px; }
+  .moved-note { margin-bottom: -6px; font-size: 12px; font-weight: 600; color: var(--warn); }
+  .from-html + .from-html, pre.code + .from-html, .outputs + .from-html { margin-top: 8px; }
+  .html-label { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--html); }
+  .response .deducted { color: var(--err); font-weight: 600; font-size: 13px; }
+  .response > header .aside-btn { margin-left: auto; }
+  .cells { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+
+  /* Private tags: in the response header, apart from the feedback the student sees */
+  .ptags { display: contents; }
+  .ptag, .ptag-add { padding: 0 8px; font-size: 12px; border-radius: 4px; }
+  .ptag { background: var(--tag-bg); border-color: var(--tag); color: var(--tag); }
+  .ptag.off { background: transparent; border-color: var(--border); color: var(--muted); }
+  .ptag.off:hover { border-color: var(--tag); color: var(--tag); }
+  .ptag-add { border-style: dashed; color: var(--muted); }
+  .ptag-form input { width: 220px; padding: 1px 6px; font-size: 12px; }
+
+  /* Deductions (what the student sees): the card's footer */
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; background: var(--head); border-top: 1px solid var(--border); }
+  .tag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px; font-size: 12px; border-radius: 999px; }
+  .tag .pts { font-weight: 600; }
+  .tag .text { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag.on { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+  .tag.suggested { background: var(--warn-bg); border: 1px dashed var(--warn); color: var(--warn); }
+  .tag-list { display: contents; }
+  .tag.add { border-style: dashed; color: var(--muted); }
+  .card-add { display: flex; flex: 1 1 100%; gap: 6px; }
+  .card-add [name=text] { flex: 1; min-width: 0; }
+  .card-add [name=points] { width: 64px; }
+  .card-add button { padding: 4px 12px; }
+  .ai { font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 4px; color: var(--warn); border: 1px solid var(--warn); }
+  .suggestions { flex: 1 1 100%; display: flex; flex-direction: column; gap: 4px; margin: 2px 0; font-size: 12.5px; }
+  .suggestion { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--warn-bg); }
+  .suggestion .why { flex: 1; }
+  .suggestion button { padding: 1px 9px; font-size: 12px; }
+  /* What the AI found a response does, of what a correct one needs (and the quotes that show it, highlighted) */
+  .ai-needs { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+  .ai-needs .need { padding: 0 6px; border-radius: 4px; }
+  .ai-needs .need.met { color: var(--need); background: color-mix(in srgb, var(--need) 13%, transparent); }
+  .ai-needs .need.unmet { color: var(--err); }
+  #statement li.need-item { color: var(--need); }
+  #statement li.need-item::marker { font-weight: 700; }
+  ::highlight(ai-quote-0) { background-color: color-mix(in srgb, var(--need-0) 26%, transparent); }
+  ::highlight(ai-quote-1) { background-color: color-mix(in srgb, var(--need-1) 26%, transparent); }
+  ::highlight(ai-quote-2) { background-color: color-mix(in srgb, var(--need-2) 26%, transparent); }
+  ::highlight(ai-quote-3) { background-color: color-mix(in srgb, var(--need-3) 26%, transparent); }
+  ::highlight(ai-quote-4) { background-color: color-mix(in srgb, var(--need-4) 26%, transparent); }
+  ::highlight(ai-quote-5) { background-color: color-mix(in srgb, var(--need-5) 26%, transparent); }
+
+  .panel {
+    position: sticky; top: calc(var(--sticky-h, 0px) + 20px); margin-top: 20px; padding: 14px;
+    max-height: calc(100vh - var(--sticky-h, 0px) - 40px); overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .panel h3 { font: 600 16px/1.2 var(--display); letter-spacing: -0.01em; margin: 0; }
+  #progress.ok { font-weight: 600; }
+  .deductions { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .deductions li {
+    position: relative; display: grid; grid-template-columns: 14px 8px 46px minmax(0, 1fr); gap: 2px 4px; align-items: start;
+    padding: 4px 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer;
+  }
+  .deductions li:hover { background: var(--head); }
+  /* Applied to (or suggested for) the selected response */
+  .deductions li.applied { background: var(--err-bg); box-shadow: inset 3px 0 var(--err); }
+  .deductions li.suggested-here { box-shadow: inset 3px 0 var(--warn); }
+  .deductions li.filtering .counts { color: var(--warn); font-weight: 600; }
+  .deductions .key { padding-top: 6px; font: 11px ui-monospace, monospace; color: var(--muted); }
+  .deductions .minus { padding-top: 4px; font-weight: 600; color: var(--err); }
+  /* Inputs read as text, and click like the rest of the row, until you edit them */
+  .deductions .pts, .deductions textarea { background: transparent; border-color: transparent; }
+  .deductions .pts[readonly], .deductions textarea[readonly] { cursor: pointer; color: inherit; }
+  .deductions li.editing .pts, .deductions li.editing textarea { background: var(--bg); border-color: var(--border); }
+  .deductions .pts { width: 46px; font: 600 15px var(--display); color: var(--err); padding: 4px 4px; }
+  .deductions textarea { resize: vertical; min-height: 31px; field-sizing: content; }
+  /* Edit, find and delete float over the row's top right while you point at it, so the feedback gets the width */
+  .deductions li > :is(.edit, .find, .del) {
+    position: absolute; top: 4px; padding: 4px 5px; font-size: 13px; line-height: 1; border-color: var(--border);
+    background: var(--panel); color: var(--muted); opacity: 0; pointer-events: none;
+  }
+  .deductions li > .edit { right: 58px; }
+  .deductions li > .find { right: 30px; }
+  .deductions li > .del { right: 2px; }
+  .deductions li:hover > :is(.edit, .find, .del), .deductions li:has(:focus-visible) > :is(.edit, .find, .del) { opacity: 1; pointer-events: auto; }
+  .deductions li.editing > .edit, .deductions li.editing > .find { display: none; }
+  .deductions li.editing > .del { opacity: 1; pointer-events: auto; }
+  .deductions li.editing textarea { padding-right: 34px; }
+  .deductions textarea[readonly] { resize: none; }
+  .deductions li > .find { color: var(--warn); }
+  .deductions .find svg { display: block; }
+  .deductions .find.busy svg { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .deductions .counts {
+    grid-column: 4 / -1; justify-self: start; margin: 0; padding: 0 7px; border: 0; background: none;
+    font-size: 12px; color: var(--muted); text-align: left;
+  }
+  .deductions .counts:hover { color: var(--text); text-decoration: underline; }
+  #add-deduction { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 6px; }
+  #tag-panel { margin: 14px 0 0; }
+  #tag-panel h4 { margin: 0 0 4px; font-size: 13px; }
+  #tag-panel ul { list-style: none; margin: 0; padding: 0; }
+  .tag-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; }
+  .tag-row:hover { background: var(--head); }
+  .tag-row.on { background: var(--tag-bg); box-shadow: inset 3px 0 var(--tag); }
+  .tag-row .count-btn { margin: 0; padding: 0; border: 0; background: none; font-size: 12px; color: var(--muted); }
+  .tag-row .count-btn:hover { color: var(--text); text-decoration: underline; }
+  .tag-row.filtering .count-btn { color: var(--tag); font-weight: 600; }
+  #save-status.err { color: var(--err); }
+  /* Shortcuts, folded away under the panel */
+  .help { margin-top: 16px; font-size: 12.5px; color: var(--muted); }
+  .help > summary { cursor: pointer; font-weight: 600; }
+  .help dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 8px 0; }
+  .help dt { white-space: nowrap; }
+  .help dd { margin: 0; }
+  .help p { margin: 0; }
+
+  /* Notebook cells */
+  .md > :first-child { margin-top: 0; }
+  .md > hr:first-child, .md > hr:first-child + * { margin-top: 0; }
+  .md > hr:first-child { display: none; }
+  .md > :last-child { margin-bottom: 0; }
+  .md pre, .md code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  pre.code {
+    margin: 0; padding: 10px 12px; overflow-x: auto; border-radius: 6px;
+    background: var(--code-bg); border: 1px solid var(--border); font: 12.5px/1.5 ui-monospace, monospace;
+  }
+  pre.code code.hljs { background: transparent; padding: 0; }
+  .outputs { margin: 8px 0 0 4px; padding-left: 10px; border-left: 2px solid var(--border); }
+  .out { margin: 4px 0; max-height: 460px; overflow: auto; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+  /* A long output: a one-line description until you open it */
+  details.long { margin: 4px 0; }
+  details.long > summary {
+    cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted);
+  }
+  details.long > summary strong { font-weight: 600; color: var(--text); }
+  details.long > summary .err { color: var(--err); }
+  details.long > summary .first { margin-left: 6px; font: 12px ui-monospace, monospace; }
+  details.long:not([open]) > summary.has-quote::after {
+    content: "AI quote inside"; margin-left: 8px; padding: 0 6px; border-radius: 4px; color: var(--text);
+    background: color-mix(in srgb, var(--ok) 28%, transparent);
+  }
+  details.long[open] .out { max-height: none; }
+  .neighbors > summary { cursor: pointer; font-size: 12px; color: var(--accent); }
+  .neighbors > * + * { margin-top: 10px; }
+  .neighbor-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .out.err { color: var(--err); }
+  .out-html { overflow-x: auto; font-size: 12px; }
+  .out-html table { border-collapse: collapse; }
+  .out-html th, .out-html td { padding: 2px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+
+  .submissions-meta { margin: 16px 0 8px; }
+  .canvas-link { margin-left: 6px; font-size: 12px; font-weight: 400; white-space: nowrap; text-decoration: none; color: var(--muted); }
+  .canvas-link:hover { color: var(--accent); text-decoration: underline; }
+
+  /* A student's whole notebook */
+  #notebook { display: flex; flex-direction: column; gap: 8px; }
+  .nb-problem { scroll-margin-top: calc(var(--sticky-h, 0px) + 12px); margin-top: 12px; padding-bottom: 2px; font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--border); }
+  .nb-problem.current::after { content: " (this problem)"; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .nb-cell { padding: 8px 12px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); }
+  .nb-cell.template { opacity: 0.6; background: transparent; border-style: dashed; }
+  .nb-cell.changed { background: var(--changed-bg); border-color: var(--changed); }
+  .nb-cell.removed { border-color: var(--err); border-style: dashed; }
+  .nb-cell.removed > summary, .nb-label { font-size: 12px; font-weight: 600; }
+  .nb-cell.removed > summary { color: var(--err); cursor: pointer; }
+  .nb-label { margin-bottom: 4px; color: var(--changed); }
+  .nb-cell.removed .nb-label { color: var(--err); }
+  .nb-original { margin-top: 6px; }
+  .nb-original summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+  .nb-flags, .nb-flag { padding: 8px 12px; border-radius: 6px; background: var(--err-bg); border: 1px solid var(--err); color: var(--err); }
+  .nb-flags ul { margin: 4px 0 0; padding-left: 18px; }
+  .nb-flag { margin-bottom: 6px; font-size: 12.5px; }
+  .sp-problem { padding: 8px 6px; margin: 0 -6px; border-radius: 6px; }
+  .sp-problem.current { background: var(--accent-bg); box-shadow: inset 3px 0 var(--accent); }
+  .sp-problem h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 13px; cursor: pointer; }
+  .sp-problem h4 .sp-review { margin-left: auto; padding: 0 8px; font-size: 12px; font-weight: 400; }
+  .sp-problem h4 .sp-review.done { color: var(--ok); border-color: var(--ok); }
+  .student-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .student-nav button { padding: 2px 10px; font-size: 12px; }
+  .sp-problem h4:hover { text-decoration: underline; }
+  .sp-tags { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+  .sp-tags .tag { border-radius: 8px; text-align: left; }
+  .sp-tags .tag .text { max-width: none; white-space: normal; }
+  .nb-feedback { padding: 12px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); }
+  .nb-feedback h3 { margin: 0 0 6px; font-size: 14px; }
+  .nb-feedback .score { font-weight: 600; }
+  .nb-feedback .comment { margin: 6px 0 0; padding: 8px 10px; white-space: pre-wrap; font: inherit; background: var(--bg); border-radius: 6px; }
+  .nb-feedback .general { display: block; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .general-comment { display: block; width: 100%; margin-top: 4px; resize: vertical; min-height: 34px; field-sizing: content; }
+  table.list .general-comment { min-width: 240px; margin: 0; }
+  .nb-feedback .tags-line { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+  /* Home: choosing a course, setting up, and what needs fixing */
+  #course-select {
+    font: inherit; font-size: 13px; font-weight: 500; max-width: 36ch; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+    border: 1px solid rgb(255 255 255 / 45%); background: transparent; color: #fff;
+  }
+  #course-select option { color: var(--text); background: var(--panel); }
+  .header-link, .bar-link { font-size: 12.5px; color: rgb(255 255 255 / 80%); text-decoration: none; white-space: nowrap; }
+  :is(.header-link, .bar-link):hover { color: #fff; text-decoration: underline; }
+  .setup { max-width: 780px; margin-bottom: 18px; padding: 18px 22px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  .setup h2 { margin: 0 0 8px; font-size: 18px; }
+  .setup p { margin: 6px 0; }
+  .setup ol { margin: 8px 0; padding-left: 22px; }
+  .setup li { margin: 5px 0; }
+  .setup form { display: flex; gap: 8px; margin-top: 12px; }
+  .setup form input { flex: 1; font-family: ui-monospace, monospace; }
+  .setup .err { margin-top: 8px; color: var(--err); }
+  .setup code, .notice code, .warning-line code { font-size: 12.5px; }
+  .course-list { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .course-list li { display: flex; align-items: center; gap: 10px; }
+  .course-list .name { flex: 1; }
+  .notice.warning { box-shadow: inset 3px 0 var(--err); }
+  .home-footer { margin-top: 28px; font-size: 12.5px; color: var(--muted); }
+  .link-button { padding: 0; border: 0; background: none; font-size: inherit; color: var(--accent); }
+  .link-button:hover:not(:disabled) { text-decoration: underline; color: var(--accent-ink); }
+  .row-links { margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .row-links a { color: var(--muted); text-decoration: none; }
+  .row-links a:hover { color: var(--accent); text-decoration: underline; }
+  /* Things about an assignment's materials to fix, under its bar */
+  #assignment-warnings { margin-top: 14px; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--warn); font-size: 13px; }
+  #assignment-warnings summary { cursor: pointer; font-weight: 600; color: var(--warn); }
+  #assignment-warnings ul { margin: 6px 0 2px; padding-left: 20px; }
+  /* Process with AI: the steps to run */
+  #process-dialog { width: min(660px, 92vw); }
+  #process-body { flex: 1; overflow: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+  #process-body .notice { flex: none; }
+  .notice .open-ollama { margin-left: 6px; }
+  .step { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+  .step:has(input:checked) { border-color: var(--accent); background: var(--accent-bg); }
+  .step input { margin: 3px 0 0; accent-color: var(--accent); }
+  .step .what { grid-column: 2; font-size: 12.5px; color: var(--muted); }
+  .step.nothing { cursor: default; opacity: 0.65; }
+  .step-left { font-weight: 400; color: var(--muted); }
+
+  /* Settings: the course's name and late policies, and Process with AI's */
+  #settings-dialog { width: min(820px, 94vw); }
+  #settings-body { flex: 1; overflow: auto; padding: 6px 18px 16px; }
+  #settings-body:focus { outline: none; }
+  #settings-body h3 { margin: 16px 0 4px; font: 600 15px/1.3 var(--display); }
+  #settings-body p { margin: 4px 0 8px; }
+  .field { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .field > input[type=text] { flex: 1; min-width: 220px; }
+  .field input[type=number] { width: 70px; }
+  .policy { padding: 8px 12px; margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; }
+  .policy .field { font-size: 13px; }
+  .policy .remove-policy { margin-left: auto; }
+  .ai-feature { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 8px; margin: 6px 0; cursor: pointer; }
+  .ai-feature input { margin: 3px 0 0; accent-color: var(--accent); }
+  .ai-feature .what { grid-column: 2; font-size: 12.5px; color: var(--muted); }
+  #settings-note.err { color: var(--err); }
+  /* Setting up Ollama */
+  #ollama-dialog { width: min(640px, 92vw); }
+  #ollama-body { padding: 10px 18px 16px; overflow: auto; }
+  .setup-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .setup-step:last-child { border-bottom: 0; }
+  .setup-step .mark { font-weight: 700; text-align: center; color: var(--muted); }
+  .setup-step.done .mark { color: var(--ok); }
+  .setup-step.todo { opacity: 0.55; }
+  .setup-step .what { grid-column: 2; font-size: 13px; }
+  .setup-step .what p { margin: 4px 0; }
+  .setup-step button { margin-top: 6px; }
+  #ollama-progress { margin: 6px 0 0; font: 12px ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; }
+  /* A student's page */
+  .late-allowance { max-width: 780px; margin-bottom: 18px; padding: 12px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  .late-allowance h2 { margin-bottom: 6px; }
+  .late-allowance input { width: 60px; }
+  .late-allowance .reset { padding: 1px 8px; font-size: 12px; }
+  #student-sections .home-section { margin-bottom: 20px; }
+
+  @media (max-width: 1100px) {
+    .problem-layout, .problem-layout.no-key { grid-template-columns: 1fr; }
+    .panel { position: static; max-height: none; order: -1; }
+    #statement { position: static; max-height: 40vh; order: -2; }
+  }
+</style>
+</head>
+<body>
+<div id="home" hidden>
+  <header>
+    <h1>Speed Grader Plus</h1>
+    <select id="course-select" aria-label="Course" title="The course you're grading" hidden></select>
+    <a id="course-link" class="header-link" target="_blank" rel="noopener" title="This course in Canvas" hidden>Course in Canvas ↗</a>
+    <span id="course"></span>
+    <button id="push-files" title="Review the course notebooks you've edited since pulling them, then upload them over their files in Canvas">Push course files</button>
+    <button id="pull" class="primary">Pull from Canvas</button>
+    <button id="open-settings" title="This course's name and late policies, and which AI features to use">Settings</button>
+  </header>
+  <details id="log-box" hidden><summary class="muted">Pull log</summary><pre id="log"></pre></details>
+  <main>
+    <div id="setup"></div>
+    <div id="notices"></div>
+    <div id="assignments"></div>
+    <p id="home-footer" class="home-footer" hidden></p>
+  </main>
+  <dialog id="push-dialog">
+    <div class="dialog-head"><h2 id="push-title"></h2><div id="push-summary" class="push-summary"></div></div>
+    <div id="push-body"></div>
+    <pre id="push-log" hidden></pre>
+    <div class="dialog-actions">
+      <span id="push-note" class="push-note"></span>
+      <button id="push-close" type="button">Close</button>
+      <button id="push-go" class="primary" type="button" hidden></button>
+    </div>
+  </dialog>
+  <dialog id="settings-dialog">
+    <div class="dialog-head"><h2>Settings</h2></div>
+    <form id="settings-body" autocomplete="off"></form>
+    <div class="dialog-actions">
+      <span id="settings-note" class="push-note"></span>
+      <button id="settings-close" type="button">Cancel</button>
+      <button id="settings-save" class="primary" type="button">Save</button>
+    </div>
+  </dialog>
+  <dialog id="ollama-dialog">
+    <div class="dialog-head"><h2>Set up AI</h2></div>
+    <div id="ollama-body"></div>
+    <div class="dialog-actions">
+      <span id="ollama-note" class="push-note"></span>
+      <button id="ollama-check" type="button">Check again</button>
+      <button id="ollama-close" class="primary" type="button">Close</button>
+    </div>
+  </dialog>
+  <dialog id="process-dialog">
+    <div class="dialog-head"><h2 id="process-title">Process with AI</h2></div>
+    <div id="process-body"></div>
+    <div class="dialog-actions">
+      <span id="process-note" class="push-note"></span>
+      <button id="process-close" type="button">Cancel</button>
+      <button id="process-go" class="primary" type="button">Start</button>
+    </div>
+  </dialog>
+  <dialog id="files-dialog">
+    <div class="dialog-head"><h2>Push course files</h2></div>
+    <div id="files-body"></div>
+    <pre id="files-log" hidden></pre>
+    <div class="dialog-actions">
+      <button id="files-close" type="button">Close</button>
+      <button id="files-go" class="primary" type="button" hidden></button>
+    </div>
+  </dialog>
+</div>
+<div id="student" hidden>
+  <header>
+    <a id="student-back" href="#" title="Back">←</a>
+    <h1 id="student-name"></h1>
+    <span id="student-summary" class="muted"></span>
+    <a id="student-grades" class="header-link" target="_blank" rel="noopener"
+      title="Their grades in Canvas, which shows their real name">Grades in Canvas ↗</a>
+  </header>
+  <main>
+    <div id="student-late"></div>
+    <div id="student-sections"></div>
+  </main>
+</div>
+<div id="grader" hidden>
+  <div id="sticky">
+    <div class="bar">
+      <a id="back" href="#" title="All assignments">←</a>
+      <h2 id="assignment-name"></h2>
+      <div id="tabs"></div>
+      <span id="ai-status" class="muted" hidden></span>
+      <span class="spacer"></span>
+      <a id="canvas-assignment" class="bar-link" target="_blank" rel="noopener" title="This assignment in Canvas">Canvas ↗</a>
+      <a id="canvas-speedgrader" class="bar-link" target="_blank" rel="noopener"
+        title="This assignment in Canvas's SpeedGrader, which shows students' real names">SpeedGrader ↗</a>
+      <button class="tab" id="toggle-statement" hidden></button>
+    </div>
+  </div>
+  <details id="assignment-warnings" hidden></details>
+  <div id="view"></div>
+  <datalist id="tag-names"></datalist>
+</div>
+<dialog id="upload-dialog">
+  <div class="dialog-head"><h2>Upload <span id="upload-name"></span>'s submission</h2></div>
+  <div id="upload-body">
+    <p class="muted">E.g. files they emailed you. These replace anything they submitted in Canvas here (Canvas itself
+      isn't changed), and are late if the time below is after the due date. Names are scrubbed from them as
+      they're saved, after the assignment's pulled again from Canvas.</p>
+    <label>Files <input id="upload-files" type="file" multiple accept=".ipynb,.html,.htm,.py,.pdf"></label>
+    <label>Submitted (when they sent them) <input id="upload-time" type="datetime-local"></label>
+  </div>
+  <div class="dialog-actions">
+    <button id="upload-close" type="button">Cancel</button>
+    <button id="upload-go" class="primary" type="button">Upload</button>
+  </div>
+</dialog>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+// The year only when it isn't this one
+const fmtDate = (iso) => {
+  if (!iso) return 'No due date';
+  const date = new Date(iso);
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return date.toLocaleString([], {month: 'short', day: 'numeric', year, hour: 'numeric', minute: '2-digit'});
+};
+// Points off, e.g. "−1.5"; a 0-point deduction is just its comment
+// (In a problem set whose points are percentages of the grade, as a percentage)
+const percent = () => Boolean(state.detail?.assignment.scoring?.percent);
+const fmtPts = (n) => n ? `−${+n.toFixed(2)}${percent() ? '%' : ''}` : '';
+// What a problem is worth, e.g. "4 pts" or "4% of the grade"
+const fmtWorth = (n) => `${n}${percent() ? '% of the grade' : ' pts'}`;
+// Student-written markdown and HTML is sanitized so it can't run scripts in this app
+const sanitize = (html) => window.DOMPurify ? DOMPurify.sanitize(html) : `<pre>${esc(html)}</pre>`;
+const md = (s) => window.marked ? sanitize(marked.parse(s)) : `<pre>${esc(s)}</pre>`;
+
+// fetch, but a failure to reach the app's server says so, rather than the browser's "Load failed"
+async function request(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch {
+    throw new Error("Can't reach the app. Is it still running? Start it again with `uv run app.py`, then reload this page.");
+  }
+}
+
+async function getJSON(url) {
+  const response = await request(url);
+  if (!response.ok) throw new Error(await errorText(response));
+  return response.json();
+}
+
+// Sends JSON, returning the reply's JSON, or throwing an error that says what went wrong
+async function sendJSON(method, url, body) {
+  const response = await request(url, {
+    method, headers: {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(await errorText(response));
+  return response.json();
+}
+
+// State: the open assignment, its details and problems, and the view ('submissions' or a problem index).
+// In a problem view, also the problem, its grading (see grading.py), the model's suggestions, and the selected
+// response. On the home screen, the list of assignments.
+const state = {
+  assignments: [], assignment: null, detail: null, problems: [], view: null, statementHidden: false,
+  problem: null, grading: null, ai: null, selected: null, filter: null, notebookUser: null,
+  outputCounts: new Map(),
+  // Students whose other version (.ipynb or .html export) you've switched to
+  flipped: new Set(),
+};
+
+// ---- Navigation: #a=<assignment>&v=<view> opens an assignment; #s=<user> a student's page; anything else is home ----
+
+let routed = null;  // The URL route() last handled, since links fire both popstate and hashchange in some browsers
+
+function route() {
+  if (location.hash === routed) return;
+  routed = location.hash;
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get('s')) return showStudent(params.get('s'));
+  if (!params.get('a')) return showHome();
+  const v = params.get('v');
+  const view = v === 'submissions' ? v : v == null ? undefined : Number(v);
+  const user = params.get('u');
+  // Going back or forward within the open problem just opens or closes a student's notebook, keeping your place
+  if (state.problem && params.get('a') === state.assignment && view === state.view) {
+    if (user && user !== state.notebookUser) return openNotebook(user, false);
+    if (!user && state.notebookUser) return closeNotebook(false);
+    return;
+  }
+  return showAssignment(params.get('a'), view, user);
+}
+window.addEventListener('popstate', route);
+window.addEventListener('hashchange', route);
+
+// ---- Home ----
+
+async function showHome() {
+  Object.assign(state, {assignment: null, view: null, problem: null, grading: null, ai: null, selected: null});
+  $('grader').hidden = true;
+  $('student').hidden = true;
+  $('home').hidden = false;
+  document.title = 'Speed Grader Plus';
+  await loadSetup();
+  if (state.setup.has_token && state.setup.course) await loadAssignments();
+}
+
+// Your Canvas token and courses. Until there's a token and a course, home walks you through setting them up.
+async function loadSetup() {
+  state.setup = await getJSON('/api/setup');
+  const {course, courses, has_token} = state.setup;
+  const ready = has_token && course;
+  $('course-select').hidden = !ready;
+  $('course-select').innerHTML = courses.map((c) => `
+    <option value="${esc(c.slug)}" ${c.slug === course?.slug ? 'selected' : ''}>${esc(c.name)}</option>`).join('')
+    + '<option value="+">Add a course from Canvas…</option>';
+  $('course-link').hidden = !ready;
+  if (course) $('course-link').href = course.url;
+  $('pull').hidden = !ready;
+  $('push-files').hidden = !ready;
+  $('open-settings').hidden = !ready;
+  $('assignments').hidden = !ready;
+  $('home-footer').hidden = !ready;
+  if (course) {
+    $('home-footer').innerHTML = `Files for this course are in <code>${esc(course.folder)}/</code>. `
+      + `Late policy: ${course.late_policies.length ? course.late_policies.map(esc).join(' ') : 'none (add one in Settings)'}`;
+  }
+  renderSetup();
+  if (!ready) {
+    state.assignments = [];
+    $('notices').innerHTML = '';
+  }
+}
+
+function renderSetup() {
+  const {error, canvas_url, has_token, onepassword, course, course_error} = state.setup;
+  if (error) {
+    $('setup').innerHTML = `<div class="setup"><h2>Check config.json</h2><p class="err">${esc(error)}</p></div>`;
+    return;
+  }
+  if (!has_token) {
+    $('setup').innerHTML = `
+      <div class="setup">
+        <h2>Connect to Canvas</h2>
+        <p>Speed Grader Plus needs a Canvas access token to read your course and push grades. To get one:</p>
+        <ol>
+          <li>Open <a href="${esc(canvas_url)}/profile/settings" target="_blank" rel="noopener">your Canvas settings ↗</a>
+            (Account → Settings).</li>
+          <li>Under <strong>Approved Integrations</strong>, click <strong>+ New Access Token</strong>.</li>
+          <li>For <em>Purpose</em>, write “Speed Grader Plus”. Leave the expiry blank, or pick a date after the term ends.</li>
+          <li>Click <strong>Generate Token</strong>, copy the token, and paste it here. Canvas only shows it once.</li>
+        </ol>
+        <form id="token-form">
+          <input name="token" type="password" autocomplete="off" placeholder="Paste your Canvas token" required aria-label="Canvas token">
+          <button class="primary">Save</button>
+        </form>
+        <p class="muted">It's saved in plain text in <code>secrets.json</code> in this folder, which git ignores. Anyone
+          who can read that file can act as you in Canvas, so keep it to yourself. ${onepassword ? '' : 'To keep it in '
+          + '1Password instead, see the README.'}</p>
+        <p class="err" id="setup-error" hidden></p>
+      </div>`;
+    return;
+  }
+  if (!course) {
+    $('setup').innerHTML = `
+      <div class="setup">
+        <h2>Choose a course</h2>
+        ${course_error ? `<p class="err">${esc(course_error)}</p>` : ''}
+        <p>Pick the Canvas course to grade. Its files go in their own folder under <code>courses/</code>, and you can
+          switch courses at the top of the page.</p>
+        <div id="canvas-courses"><p class="muted">Loading your courses from Canvas…</p></div>
+      </div>`;
+    loadCanvasCourses();
+    return;
+  }
+  $('setup').innerHTML = '';
+}
+
+async function loadCanvasCourses() {
+  let found;
+  try {
+    found = await getJSON('/api/canvas-courses');
+  } catch (err) {
+    $('canvas-courses').innerHTML = `<p class="err">${esc(err.message)}</p>`;
+    return;
+  }
+  $('canvas-courses').innerHTML = found.length ? `<ul class="course-list">${found.map((c) => `
+    <li><span class="name">${esc(c.name)} <span class="muted">${esc(c.term ?? '')}</span></span>
+      ${c.added ? `<button class="open-course" data-slug="${esc(c.added)}">Open</button>`
+        : `<button class="add-course" data-id="${c.id}">Add</button>`}</li>`).join('')}</ul>`
+    : `<p class="muted">Canvas lists no current courses you teach. You can add one by its ID (the number in its address,
+        e.g. …/courses/<strong>123456</strong>):</p>`;
+  $('canvas-courses').insertAdjacentHTML('beforeend', `
+    <form id="course-id-form"><input name="id" inputmode="numeric" pattern="[0-9]+" placeholder="Course ID, e.g. 123456"
+      required aria-label="Course ID"><button>Add by ID</button></form>`);
+}
+
+async function addCourse(id) {
+  try {
+    await sendJSON('POST', '/api/courses', {course_id: Number(id)});
+  } catch (err) {
+    alert(`Couldn't add that course: ${err.message}`);
+    return;
+  }
+  await showHome();
+}
+
+async function openCourse(slug) {
+  try {
+    await sendJSON('PUT', '/api/course', {slug});
+  } catch (err) {
+    alert(err.message);
+    await loadSetup();
+    return;
+  }
+  location.hash = '';
+  await showHome();
+}
+
+$('setup').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (e.target.id === 'course-id-form') return addCourse(e.target.elements.id.value);
+  if (e.target.id !== 'token-form') return;
+  const button = e.target.querySelector('button');
+  button.disabled = true;
+  button.textContent = 'Checking with Canvas…';
+  try {
+    await sendJSON('PUT', '/api/setup/token', {token: e.target.elements.token.value});
+  } catch (err) {
+    $('setup-error').hidden = false;
+    $('setup-error').textContent = err.message;
+    button.disabled = false;
+    button.textContent = 'Save';
+    return;
+  }
+  await showHome();
+});
+$('setup').addEventListener('click', (e) => {
+  const add = e.target.closest('.add-course');
+  if (add) {
+    add.disabled = true;
+    add.textContent = 'Adding…';
+    addCourse(add.dataset.id);
+  }
+  const open = e.target.closest('.open-course');
+  if (open) openCourse(open.dataset.slug);
+});
+$('course-select').addEventListener('change', (e) => {
+  if (e.target.value !== '+') return openCourse(e.target.value);
+  // Adding one: show the list of your Canvas courses
+  e.target.value = state.setup.course.slug;
+  if (!$('home').hidden) {
+    state.setup.course = null;
+    renderSetup();
+    window.scrollTo(0, 0);
+  } else {
+    location.hash = '';
+    routed = null;
+    showHome().then(() => {
+      state.setup.course = null;
+      renderSetup();
+    });
+  }
+});
+
+async function loadAssignments() {
+  const {assignments} = await getJSON('/api/assignments');
+  state.assignments = assignments;
+  renderNotices();
+  renderHome();
+}
+
+// Anything about the course's materials to fix, and comments from students you haven't reviewed
+function renderNotices() {
+  const unreviewed = state.assignments.filter((a) => a.n_unreviewed_comments);
+  const n = unreviewed.reduce((sum, a) => sum + a.n_unreviewed_comments, 0);
+  const ollama = state.setup.ai_ready === false && !localStorage.getItem('ollama-notice-dismissed') ? `
+    <div class="notice">Process with AI needs Ollama, which isn't set up on this computer yet.
+      <button type="button" class="open-ollama">Set up AI…</button>
+      <button type="button" class="link-button dismiss-ollama">Not now</button>
+      <span class="muted">(or turn the AI features off in Settings)</span></div>` : '';
+  $('notices').innerHTML = ollama + state.setup.warnings.map((w) => `<div class="notice warning">${inlineCode(w)}</div>`).join('')
+    + (n ? `
+    <div class="notice"><strong>${n} comment${n === 1 ? '' : 's'} from students to review</strong>
+      <ul>${unreviewed.map((a) => `<li><a href="#a=${a.id}&v=submissions">${esc(a.name)}</a>: ${a.n_unreviewed_comments}</li>`).join('')}</ul>
+    </div>` : '');
+}
+
+// Whether any of Process with AI's steps are turned on (in Settings)
+const aiOn = (step = null) => {
+  const features = state.setup?.ai_features ?? {};
+  return step ? features[step] !== false : Object.values(features).some(Boolean);
+};
+
+// Escapes text, showing `this` as code
+const inlineCode = (text) => esc(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+// Assignments no one has submitted, and those you've finished, are hidden until you ask for them
+let showUnsubmitted = false;
+let showFinished = false;
+
+// Finished: every response reviewed, and a grade pushed for everyone who submitted
+const isFinished = (a) => a.n_submitted > 0 && a.n_pushed >= a.n_submitted
+  && a.n_responses_reviewed === a.n_responses;
+
+// Home groups assignments as Canvas does, in its assignment groups
+function renderHome() {
+  const sections = [...new Map(state.assignments.toSorted((a, b) => a.group_position - b.group_position)
+    .map((a) => [a.group ?? 'Assignments', a.group_position])).keys()];
+  const unsubmitted = state.assignments.filter((a) => !a.n_submitted).length;
+  const finished = state.assignments.filter(isFinished).length;
+  // Newest due date first; those without one last
+  const shown = state.assignments
+    .filter((a) => (showUnsubmitted || a.n_submitted) && (showFinished || !isFinished(a)))
+    .sort((a, b) => (b.due_at ?? '').localeCompare(a.due_at ?? ''));
+  const plural = (n) => `${n} assignment${n === 1 ? '' : 's'}`;
+  const toggle = `<div class="home-toggles">${finished ? `<button type="button" id="toggle-finished">
+      ${showFinished ? 'Hide' : 'Show'} ${plural(finished)} you've finished (all reviewed and pushed)</button>` : ''}
+    ${unsubmitted ? `<button type="button" id="toggle-unsubmitted">
+      ${showUnsubmitted ? 'Hide' : 'Show'} ${plural(unsubmitted)} no one has submitted</button>` : ''}</div>`;
+  // A table for each section, its columns the same widths in every one
+  const head = `<colgroup><col class="c-name"><col class="c-due"><col class="c-sub"><col class="c-rev"><col class="c-ai"><col class="c-act"></colgroup>
+    <thead><tr><th>Assignment</th><th>Due</th><th>Submitted</th><th>Responses reviewed</th><th>AI</th><th></th></tr></thead>`;
+  $('assignments').innerHTML = (sections.map((title) => {
+    const these = shown.filter((a) => (a.group ?? 'Assignments') === title);
+    return these.length ? `<section class="home-section"><h2>${esc(title)} <span class="muted">${these.length}</span></h2>
+      <table class="list">${head}<tbody>${these.map(homeRow).join('')}</tbody></table></section>` : '';
+  }).join('') || `<p class="muted">${state.assignments.length ? 'Nothing submitted yet.'
+    : 'No assignments yet: click Pull from Canvas to get them.'}</p>`) + toggle;
+}
+
+$('assignments').addEventListener('click', (e) => {
+  if (e.target.closest('#toggle-unsubmitted')) showUnsubmitted = !showUnsubmitted;
+  else if (e.target.closest('#toggle-finished')) showFinished = !showFinished;
+  else return;
+  renderHome();
+});
+
+// One assignment's row on home
+function homeRow(a) {
+  // Every submitted response to every problem
+  const pct = a.n_responses ? Math.round((100 * a.n_responses_reviewed) / a.n_responses) : 0;
+  const done = a.n_responses && a.n_responses_reviewed === a.n_responses;
+  const progress = a.n_responses ? `
+    <div class="progress ${done ? 'ok' : ''}" title="${a.n_reviewed} of ${a.n_problems} problems fully reviewed">
+      <div class="bar"><span style="width: ${pct}%"></span></div>
+      <span class="muted">${done ? '✓ ' : ''}${pct}% · ${a.n_responses_reviewed} / ${a.n_responses}</span>
+    </div>` : '';
+  return `
+    <tr class="${a.n_submitted ? '' : 'empty'}">
+      <td>${a.n_submitted ? `<a href="#a=${a.id}">${esc(a.name)}</a>` : esc(a.name)}${a.n_unreviewed_comments ? `
+        <a class="chip comments" href="#a=${a.id}&v=submissions"
+          title="Comments from students you haven't reviewed">${a.n_unreviewed_comments} comment${a.n_unreviewed_comments === 1 ? '' : 's'}</a>` : ''}
+        <div class="row-links">${a.n_submitted ? `<a href="#a=${a.id}&v=submissions" title="Every submission, its files, and its score">Submissions</a> · ` : ''}<a
+          href="${esc(a.html_url)}" target="_blank" rel="noopener" title="This assignment in Canvas">Canvas ↗</a></div></td>
+      <td class="due">${fmtDate(a.due_at)}</td>
+      <td class="num">${a.n_submitted} / ${a.n_students}${a.n_pushed ? `<div class="muted">${a.n_pushed} pushed</div>` : ''}</td>
+      <td>${progress}</td>
+      <td class="ai-cell">${aiCell(a)}</td>
+      <td>${a.n_submitted ? `
+        <div class="actions">
+          <button class="process-ai" data-id="${a.id}" ${aiStatus.running ? 'disabled' : ''} ${aiOn() ? '' : 'hidden'}
+            title="${aiStatus.running ? 'The AI is busy' : 'Choose what the local model does to this assignment, in the background'}">
+            Process with AI…
+          </button>
+          <button class="push-grades" data-id="${a.id}" title="Review what would go to Canvas, then push it, hidden from students">
+            Push grades…
+          </button>
+        </div>` : ''}
+      </td>
+    </tr>`;
+}
+
+function aiCell(a) {
+  if (String(aiStatus.assignment_id) === String(a.id)) {
+    if (aiStatus.running) return `${esc(aiStatus.message)}<button id="ai-stop">Stop</button>`;
+    if (aiStatus.error) return `<span class="ai-cell err">${esc(aiStatus.message)}</span>`;
+  }
+  return a.ai_processed_at ? `<span class="muted">Processed ${fmtDate(a.ai_processed_at)}</span>` : '';
+}
+
+async function pull() {
+  $('pull').disabled = true;
+  $('log').textContent = '';
+  $('log-box').hidden = false;
+  $('log-box').open = true;
+  try {
+    const response = await fetch('/api/pull', {method: 'POST'});
+    if (!response.ok) throw new Error(await errorText(response));
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      $('log').textContent += value;
+      $('log').scrollTop = $('log').scrollHeight;
+    }
+  } catch (err) {
+    $('log').textContent += `ERROR: ${err.message ?? err}\n`;
+  }
+  $('pull').disabled = false;
+  await loadSetup();  // (Pulling may fix what home warned about)
+  await loadAssignments();
+}
+
+$('pull').addEventListener('click', pull);
+$('assignments').addEventListener('click', async (e) => {
+  const button = e.target.closest('.process-ai');
+  if (button) openProcess(state.assignments.find((a) => String(a.id) === button.dataset.id));
+  const pushButton = e.target.closest('.push-grades');
+  if (pushButton) openPush(state.assignments.find((a) => String(a.id) === pushButton.dataset.id));
+  if (e.target.id === 'ai-stop') {
+    await fetch('/api/ai', {method: 'DELETE'});
+    pollAI();
+  }
+});
+
+// ---- Setting up Ollama, which runs Process with AI on this computer ----
+// Three steps, each ticked off once it's done: install it, start it, and download the model. Checks every few
+// seconds while open, so installing it elsewhere shows up here.
+
+let ollamaTimer = null;
+let pullingModel = false;
+
+async function openOllamaSetup() {
+  $('ollama-note').textContent = '';
+  $('ollama-body').innerHTML = '<p class="muted">Checking…</p>';
+  $('ollama-dialog').showModal();
+  await checkOllama();
+}
+
+async function checkOllama() {
+  clearTimeout(ollamaTimer);
+  let status;
+  try {
+    status = await getJSON('/api/ollama');
+  } catch (err) {
+    $('ollama-note').textContent = err.message;
+    return;
+  }
+  if (!pullingModel) renderOllama(status);
+  if ($('ollama-dialog').open && !(status.running && status.has_model)) ollamaTimer = setTimeout(checkOllama, 3000);
+}
+
+function renderOllama({installed, running, has_model, model, models}) {
+  const mac = /Mac/.test(navigator.platform);
+  const step = (done, ready, title, body) => `
+    <div class="setup-step ${done ? 'done' : ready ? '' : 'todo'}">
+      <span class="mark">${done ? '✓' : '○'}</span><strong>${title}</strong>
+      <div class="what">${done ? '' : body}</div>
+    </div>`;
+  const ready = running && has_model;
+  $('ollama-body').innerHTML = `
+    <p class="muted">Process with AI runs a language model on this computer with Ollama, so students' work never
+      leaves it. The default model is large, and runs best with 32 GB of memory or more; you can pick a smaller one
+      in Settings.</p>
+    ${step(installed, true, 'Install Ollama', `
+      <p>Download it from <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download ↗</a>
+        and install it${mac ? ', or in a terminal run <code>brew install ollama</code>' : ''}.</p>`)}
+    ${step(running, installed, 'Start Ollama', `
+      <p>Start it in the background. ${mac ? 'Opening the Ollama app does this too.' : ''}</p>
+      <button id="ollama-start" type="button" ${installed ? '' : 'disabled'}>Start Ollama</button>`)}
+    ${step(has_model, running, `Download the model <code>${esc(model)}</code>`, `
+      <p>A one-time download${model === 'gemma4:26b-mlx' ? ' of about 18 GB' : ''}.${models.length
+        ? ` Ollama already has ${models.map((m) => `<code>${esc(m)}</code>`).join(', ')}: you can choose one of those in Settings instead.` : ''}</p>
+      <button id="ollama-pull" type="button" ${running ? '' : 'disabled'}>Download</button>
+      <pre id="ollama-progress" hidden></pre>`)}
+    ${ready ? '<p><strong>The AI is ready.</strong> Use Process with AI… on an assignment.</p>' : ''}`;
+}
+
+async function startOllama() {
+  try {
+    await sendJSON('POST', '/api/ollama/start');
+  } catch (err) {
+    $('ollama-note').textContent = err.message;
+    return;
+  }
+  $('ollama-note').textContent = 'Starting…';
+  setTimeout(async () => { $('ollama-note').textContent = ''; await checkOllama(); }, 2500);
+}
+
+async function pullModel() {
+  pullingModel = true;
+  $('ollama-pull').disabled = true;
+  $('ollama-progress').hidden = false;
+  try {
+    const response = await request('/api/ollama/pull', {method: 'POST'});
+    if (!response.ok) throw new Error(await errorText(response));
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      const lines = value.trim().split('\n');
+      $('ollama-progress').textContent = lines[lines.length - 1];
+    }
+  } catch (err) {
+    $('ollama-progress').textContent = `ERROR: ${err.message}`;
+  }
+  pullingModel = false;
+  await checkOllama();
+  await loadSetup();
+}
+
+$('ollama-body').addEventListener('click', (e) => {
+  if (e.target.id === 'ollama-start') startOllama();
+  if (e.target.id === 'ollama-pull') pullModel();
+});
+$('ollama-check').addEventListener('click', checkOllama);
+$('ollama-close').addEventListener('click', async () => {
+  $('ollama-dialog').close();
+  clearTimeout(ollamaTimer);
+  if (!$('home').hidden) await showHome();
+});
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.open-ollama')) {
+    e.preventDefault();
+    openOllamaSetup();
+  }
+  if (e.target.closest('.dismiss-ollama')) {
+    localStorage.setItem('ollama-notice-dismissed', '1');
+    renderNotices();
+  }
+});
+
+// ---- Settings: the course's name, late policies and AI features (its course.json), and the Ollama model ----
+
+const AI_FEATURES = [
+  ['split', 'Splitting', "Works out which problem, or part, each answer is for, and flags students who changed a problem."],
+  ['tag', 'Tagging answers', 'Marks what each answer gets right, from the answer key, and sorts similar answers together.'],
+  ['mistakes', 'Checking for mistakes', "Suggests a deduction you've made where other answers make the same mistake."],
+];
+
+let settings = null;
+
+async function openSettings() {
+  $('settings-note').textContent = '';
+  $('settings-note').className = 'push-note';
+  try {
+    settings = await getJSON('/api/settings');
+  } catch (err) {
+    alert(err.message);
+    return;
+  }
+  renderSettings();
+  $('settings-dialog').showModal();
+}
+
+// A late policy's settings as form fields: shares of the points as percentages, and blanks for "no limit"
+function policyFields(p, k) {
+  const num = (key, scale = 1) => p[key] == null ? '' : +(p[key] * scale).toFixed(4);
+  return `
+    <div class="policy" data-k="${k}">
+      <div class="field"><strong>Policy ${k + 1}</strong>
+        <button type="button" class="remove-policy" data-k="${k}">Remove</button></div>
+      <div class="field">Applies to
+        <input type="text" name="applies_to" value="${esc(p.applies_to.join(', '))}"
+          placeholder="Every assignment, or e.g. ${esc(settings.groups.slice(0, 2).join(', ') || 'Homework, PS-')}">
+      </div>
+      <div class="field">
+        <input type="number" name="late_days" min="0" step="1" value="${num('late_days') || 0}"> late days each student can use
+        across these, at most <input type="number" name="max_late_days_per_assignment" min="0" step="1"
+          value="${num('max_late_days_per_assignment')}" placeholder="any"> on one
+      </div>
+      <div class="field">Not late if up to <input type="number" name="grace_minutes" min="0" step="1"
+        value="${num('grace_minutes') || 0}"> minutes late</div>
+      <div class="field">Past their late days, lose <input type="number" name="penalty_per_day" min="0" max="100" step="any"
+        value="${num('penalty_per_day', 100) || 0}">% per day late, plus <input type="number" name="penalty_once" min="0"
+        max="100" step="any" value="${num('penalty_once', 100) || 0}">% for being late at all</div>
+      <div class="field">More than <input type="number" name="zero_after_days" min="0" step="1"
+        value="${num('zero_after_days')}" placeholder="—"> days late gets 0 (blank: never)</div>
+    </div>`;
+}
+
+function renderSettings() {
+  const {course, ai, groups} = settings;
+  $('settings-body').innerHTML = `
+    <h3>This course</h3>
+    <div class="field">Name <input type="text" name="name" value="${esc(course.name)}"></div>
+    <p class="muted">Canvas course ${course.id}. Its files are in <code>${esc(course.folder)}/</code>.</p>
+    <h3>Late policies</h3>
+    <p class="muted">An assignment is covered by the first policy that applies to it: by its assignment group in Canvas
+      (${groups.length ? groups.map(esc).join(', ') : 'pull to see them'}), or by how its name starts (e.g. "PS-").
+      Assignments no policy covers are never late. A day late is any part of a day past the due date, including
+      any extension in Canvas. You can give a student more late days on their page.</p>
+    <div id="policies">${course.late_policies.map(policyFields).join('')}</div>
+    <button type="button" id="add-policy">+ Add a late policy</button>
+    <h3>Process with AI</h3>
+    ${AI_FEATURES.map(([key, name, what]) => `
+      <label class="ai-feature"><input type="checkbox" name="ai-${key}" ${ai.features[key] ? 'checked' : ''}>
+        <strong>${name}</strong><span class="what">${what}</span></label>`).join('')}
+    <div class="field">Ollama model <span class="muted">(for every course, on this computer)</span>
+      <input type="text" name="model" value="${esc(ai.model)}"></div>
+    <div class="field"><button type="button" class="open-ollama">Set up AI…</button>
+      <span class="muted">Install Ollama and download the model, if you haven't.</span></div>`;
+}
+
+// The policies as the form has them, in course.json's terms
+function readPolicies() {
+  return [...document.querySelectorAll('#policies .policy')].map((box) => {
+    const value = (name, scale = 1) => {
+      const raw = box.querySelector(`[name=${name}]`).value.trim();
+      return raw === '' ? null : Number(raw) / scale;
+    };
+    const policy = {
+      applies_to: box.querySelector('[name=applies_to]').value.split(',').map((x) => x.trim()).filter(Boolean),
+      late_days: value('late_days') ?? 0,
+      max_late_days_per_assignment: value('max_late_days_per_assignment'),
+      grace_minutes: value('grace_minutes') ?? 0,
+      penalty_per_day: value('penalty_per_day', 100) ?? 0,
+      penalty_once: value('penalty_once', 100) ?? 0,
+      zero_after_days: value('zero_after_days'),
+    };
+    return Object.fromEntries(Object.entries(policy).filter(([, v]) => v !== null));
+  });
+}
+
+$('settings-body').addEventListener('click', (e) => {
+  if (e.target.id === 'add-policy') {
+    settings.course.late_policies = [...readPolicies(), {applies_to: [], late_days: 0}];
+  } else if (e.target.closest('.remove-policy')) {
+    const k = Number(e.target.closest('.remove-policy').dataset.k);
+    settings.course.late_policies = readPolicies().filter((_, i) => i !== k);
+  } else {
+    return;
+  }
+  const form = $('settings-body');
+  const [name, features, model] = [form.elements.name.value, readFeatures(), form.elements.model.value];
+  renderSettings();
+  form.elements.name.value = name;
+  form.elements.model.value = model;
+  for (const [key, on] of Object.entries(features)) form.elements[`ai-${key}`].checked = on;
+});
+
+const readFeatures = () => Object.fromEntries(AI_FEATURES.map(([key]) => [key, $('settings-body').elements[`ai-${key}`].checked]));
+
+$('settings-close').addEventListener('click', () => $('settings-dialog').close());
+$('settings-save').addEventListener('click', async () => {
+  const form = $('settings-body');
+  const body = {
+    course: {name: form.elements.name.value, late_policies: readPolicies()},
+    ai: {features: readFeatures(), model: form.elements.model.value},
+  };
+  $('settings-save').disabled = true;
+  try {
+    await sendJSON('PUT', '/api/settings', body);
+  } catch (err) {
+    $('settings-note').textContent = err.message;
+    $('settings-note').className = 'push-note err';
+    return;
+  } finally {
+    $('settings-save').disabled = false;
+  }
+  $('settings-dialog').close();
+  await showHome();
+});
+$('open-settings').addEventListener('click', openSettings);
+
+// ---- Pushing grades to Canvas ----
+// First a check: the server reads the assignment and submissions from Canvas (changing nothing) and says what it
+// would push and whether that's safe. Pushing then sends exactly that, after checking Canvas again, and then posts the
+// grades you ticked.
+let pushPlan = null;
+let pushAssignment = null;
+// What to do for each student already graded in Canvas, by user ID: {grade: none|update, comment: none|replace|add}
+let pushChoices = {};
+// Students whose grades to post once pushed, by user ID
+let pushPost = new Set();
+
+async function openPush(a) {
+  pushAssignment = a;
+  pushChoices = {};
+  pushPost = new Set();
+  pushPlan = null;
+  $('push-title').innerHTML = `Push grades <span>· ${esc(a.name)}</span>`;
+  $('push-summary').innerHTML = '';
+  $('push-note').textContent = '';
+  $('push-body').innerHTML = '<p class="muted">Getting the Canvas token from 1Password and checking the assignment in Canvas…</p>';
+  $('push-log').hidden = true;
+  $('push-log').textContent = '';
+  $('push-go').hidden = true;
+  $('push-dialog').showModal();
+  try {
+    const response = await fetch(`/api/assignments/${a.id}/push`);
+    if (!response.ok) throw new Error((await response.json()).detail ?? `HTTP ${response.status}`);
+    pushPlan = await response.json();
+  } catch (err) {
+    $('push-body').innerHTML = `<div class="push-bad">Couldn't check Canvas, so nothing will be pushed: ${esc(err.message)}</div>`;
+    return;
+  }
+  renderPushPlan();
+}
+
+// Students already graded in Canvas whose grade or comment you've chosen to update
+const chosenOf = () => pushPlan.already_graded.filter((r) => {
+  const c = pushChoices[r.user_id];
+  return c && ((c.grade === 'update' && !r.same_score) || (c.comment !== 'none' && r.comment));
+});
+
+const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+
+function renderPushPlan() {
+  const {blockers, to_push: toPush, skipped, already_graded: already, to_post: toPost, points_possible: possible} = pushPlan;
+  const hiddenInCanvas = new Set(toPost.map((t) => t.user_id));
+  const pts = (score) => `${score ?? '—'}<span class="was"> / ${possible}</span>`;
+  // Students not pushed, grouped by why, those with a hidden grade first (as you'd post them)
+  const reasons = [...new Set(skipped.map((r) => r.reason))];
+  const byReason = reasons.map((reason) => skipped.filter((r) => r.reason === reason))
+    .sort((a, b) => b.filter((r) => hiddenInCanvas.has(r.user_id)).length - a.filter((r) => hiddenInCanvas.has(r.user_id)).length);
+  pushGroups = {push: toPush, already: already.filter((r) => !r.posted)};
+  byReason.forEach((rows, i) => { pushGroups[`skip${i}`] = rows.filter((r) => hiddenInCanvas.has(r.user_id)); });
+
+  const postBox = (r) => `<input type="checkbox" class="post-one" data-user="${r.user_id}" ${pushPost.has(r.user_id) ? 'checked' : ''}
+    aria-label="Post ${esc(r.name)}'s grade">`;
+  const postAll = (group) => pushGroups[group].length ? `<label title="Post all of these"><input type="checkbox" class="post-all"
+    data-group="${group}" ${pushGroups[group].every((r) => pushPost.has(r.user_id)) ? 'checked' : ''}>Post</label>` : '';
+  const tr = (r, cells) => `<tr class="${pushPost.has(r.user_id) ? 'posting' : ''}">${cells}</tr>`;
+  const table = (head, body) => `<table class="push-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  const section = (title, note, body) => `<section class="push-section"><h3>${title}</h3>${note ? `<p class="note">${note}</p>` : ''}${body}</section>`;
+
+  const safety = blockers.length ? `
+    <div class="push-bad" style="margin-bottom: 18px"><strong>Not safe to push, so nothing will be pushed</strong>
+      <ul>${blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul></div>` : '';
+
+  const pushing = toPush.length ? section(`${plural(toPush.length, 'grade')} to push`, '', table(
+    `<th>Student</th><th class="num">Score</th><th>Comment</th><th class="post">${postAll('push')}</th>`,
+    toPush.map((r) => tr(r, `
+      <td>${esc(r.name)}</td><td class="num">${pts(r.score)}</td>
+      <td class="push-comment">${r.send_comment ? `<div class="formatted clamp" title="Click to show it all">${r.html}</div>`
+        : `<span class="muted">${r.comment_in_canvas ? 'Comment already in Canvas' : 'No comment'}</span>`}
+        ${r.remove_comment_ids.length ? `<div class="muted">Replaces ${plural(r.remove_comment_ids.length, 'older comment')} the app pushed</div>` : ''}</td>
+      <td class="post">${postBox(r)}</td>`)).join(''))) : '';
+
+  const choice = (r) => pushChoices[r.user_id] ?? {grade: 'none', comment: 'none'};
+  const select = (r, kind, options) => `<select class="push-choice" data-user="${r.user_id}" data-kind="${kind}">${options.map(([value, label]) => `
+    <option value="${value}" ${choice(r)[kind] === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+  const setAll = (kind, options) => `<select class="push-set-all push-choice-all" data-kind="${kind}" aria-label="Set all">
+    <option value="">Set all…</option>${options.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select>`;
+  const gradeOptions = [['none', 'Do nothing'], ['update', 'Update score']];
+  const commentOptions = [['none', 'Do nothing'], ['replace', 'Replace old comment'], ['add', 'Add as new comment']];
+  const yours = (r) => r.your_comments.length ? `<div class="your-comments" title="${esc(r.your_comments.map((c) => c.text).join('\n\n———\n\n'))}">
+    ${plural(r.your_comments.length, 'comment')} of yours in Canvas${r.comment_in_canvas ? ', including this one' : ''}</div>` : '';
+  const alreadyGraded = already.length ? section(`${plural(already.length, 'student')} already graded in Canvas`,
+    'Graded in Canvas other than by this app, or posted. Nothing changes for them unless you choose.', table(
+    `<th>Student</th><th class="num">In Canvas</th><th class="num">Yours</th><th>Grade${setAll('grade', gradeOptions)}</th>
+      <th>Comment${setAll('comment', commentOptions)}</th><th class="post">${postAll('already')}</th>`,
+    already.map((r) => tr(r, `
+      <td>${esc(r.name)}${r.posted ? '<span class="posted-tag" title="Students see any change right away">Posted</span>' : ''}</td>
+      <td class="num">${pts(r.canvas_score)}</td><td class="num">${pts(r.score)}</td>
+      <td>${r.same_score ? '<span class="muted">Same score</span>' : select(r, 'grade', gradeOptions)}</td>
+      <td class="push-comment">${r.comment ? `${select(r, 'comment', commentOptions)}
+        <div class="formatted clamp muted" title="Click to show it all">${r.html}</div>` : '<span class="muted">No comment</span>'}${yours(r)}</td>
+      <td class="post">${r.posted ? '' : postBox(r)}</td>`)).join(''))) : '';
+
+  const notPushing = skipped.length ? section(`${skipped.length} not pushed`, '', table(
+    `<th>Student</th><th class="num">Score</th><th class="post"></th>`,
+    byReason.map((rows, i) => `
+      <tr class="group"><td colspan="2">${esc(rows[0].reason)} · ${rows.length}</td><td class="post">${postAll(`skip${i}`)}</td></tr>`
+      + rows.map((r) => tr(r, `<td>${esc(r.name)}</td><td class="num">${pts(r.score)}</td>
+        <td class="post">${hiddenInCanvas.has(r.user_id) ? postBox(r) : ''}</td>`)).join('')).join(''))) : '';
+
+  const anything = toPush.length || already.length || toPost.length;
+  $('push-body').innerHTML = safety + (anything ? '' : '<p class="push-empty">Nothing to push or post.</p>')
+    + pushing + alreadyGraded + notPushing
+    + '<p class="muted">If the course has a late policy, Canvas applies it on top of these scores.</p>';
+
+  const n = toPush.length;
+  const chosen = chosenOf();
+  const nPost = pushPost.size;
+  const nVisible = chosen.filter((r) => r.posted).length;
+  $('push-summary').innerHTML = [
+    [n, 'to push'], [already.length, 'already graded'], [toPost.length, 'hidden in Canvas'], [nPost, 'to post', 'to-post'],
+  ].map(([k, label, cls]) => `<div class="${cls ?? ''}"><b>${k}</b>${label}</div>`).join('');
+  const parts = [
+    n ? `push ${plural(n, 'grade')}` : '',
+    chosen.length ? `update ${chosen.length} already graded` : '',
+    nPost ? `post ${plural(nPost, 'grade')}` : '',
+  ].filter(Boolean);
+  const label = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '';
+  $('push-go').hidden = blockers.length > 0 || !parts.length;
+  $('push-go').disabled = false;
+  $('push-go').textContent = label.charAt(0).toUpperCase() + label.slice(1);
+  const seen = nPost + nVisible;
+  $('push-note').className = `push-note${seen ? ' warn' : ''}`;
+  $('push-note').textContent = blockers.length ? '' : seen
+    ? `${plural(seen, 'student')} will see ${seen === 1 ? 'their grade' : 'their grades'} right away.`
+    : 'Pushed grades stay hidden from students until posted.';
+}
+
+// The rows each header Post checkbox ticks
+let pushGroups = {};
+
+async function runPush() {
+  // Posting, or changing posted grades, shows students right away
+  const nPost = pushPost.size;
+  const nVisible = chosenOf().filter((r) => r.posted).length;
+  const warnings = [
+    nPost ? `post ${plural(nPost, 'grade')}: those students will see their grade and comments right away, and Canvas may notify them` : '',
+    nVisible ? `change ${plural(nVisible, 'posted grade')}, which students see right away` : '',
+  ].filter(Boolean);
+  if (warnings.length && !confirm(`This will ${warnings.join('; and ')}. Go ahead?`)) return;
+  $('push-go').disabled = true;
+  $('push-log').hidden = false;
+  try {
+    const response = await fetch(`/api/assignments/${pushAssignment.id}/push`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: pushPlan.token, choices: pushChoices, post: [...pushPost]}),
+    });
+    if (!response.ok) throw new Error(await errorText(response));
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      $('push-log').textContent += value;
+      $('push-log').scrollTop = $('push-log').scrollHeight;
+    }
+  } catch (err) {
+    $('push-log').textContent += `ERROR: ${err.message ?? err}\n`;
+  }
+  $('push-go').hidden = true;
+  $('push-note').innerHTML = `Reopen this to see what Canvas has now, or check the
+    <a href="${esc(state.setup.course.url)}/gradebook" target="_blank" rel="noopener">gradebook in Canvas ↗</a>`;
+  $('push-note').className = 'push-note';
+  await loadAssignments();
+}
+
+$('push-go').addEventListener('click', runPush);
+// Click a clamped comment to read all of it
+$('push-body').addEventListener('click', (e) => e.target.closest('.clamp')?.classList.toggle('open'));
+$('push-close').addEventListener('click', () => $('push-dialog').close());
+$('push-body').addEventListener('change', (e) => {
+  const {classList, dataset} = e.target;
+  if (classList.contains('push-choice')) {
+    pushChoices[dataset.user] = {grade: 'none', comment: 'none', ...pushChoices[dataset.user], [dataset.kind]: e.target.value};
+  } else if (classList.contains('push-choice-all') && e.target.value) {
+    for (const r of pushPlan.already_graded) {
+      pushChoices[r.user_id] = {grade: 'none', comment: 'none', ...pushChoices[r.user_id], [dataset.kind]: e.target.value};
+    }
+  } else if (classList.contains('post-one')) {
+    if (e.target.checked) pushPost.add(Number(dataset.user));
+    else pushPost.delete(Number(dataset.user));
+  } else if (classList.contains('post-all')) {
+    for (const r of pushGroups[dataset.group]) {
+      if (e.target.checked) pushPost.add(r.user_id);
+      else pushPost.delete(r.user_id);
+    }
+  } else {
+    return;
+  }
+  renderPushPlan();
+});
+
+// ---- Pushing course files to Canvas ----
+// Like pushing grades: first a check of what would be uploaded (reading Canvas, changing nothing), then pushing sends
+// exactly those notebooks, after checking each again.
+let filesPlan = null;
+
+async function openFilesPush() {
+  filesPlan = null;
+  $('files-body').innerHTML = '<p class="muted">Getting the Canvas token from 1Password and checking the course\'s files in Canvas…</p>';
+  $('files-log').hidden = true;
+  $('files-log').textContent = '';
+  $('files-go').hidden = true;
+  $('files-dialog').showModal();
+  try {
+    const response = await fetch('/api/course-files/push');
+    if (!response.ok) throw new Error((await response.json()).detail ?? `HTTP ${response.status}`);
+    filesPlan = await response.json();
+  } catch (err) {
+    $('files-body').innerHTML = `<div class="push-bad">Couldn't check Canvas, so nothing will be pushed: ${esc(err.message)}</div>`;
+    return;
+  }
+  const {folder, to_push: toPush, skipped} = filesPlan;
+  const n = toPush.length;
+  // Ones with a reason not to push start unticked
+  const pushing = n ? `
+    <h3>${n} edited notebook${n === 1 ? '' : 's'}</h3>
+    <table class="list">
+      <thead><tr><th>Notebook</th><th></th></tr></thead>
+      <tbody>${toPush.map((f, i) => `
+        <tr><td><label><input type="checkbox" class="file-pick" data-i="${i}" ${f.notes.length ? '' : 'checked'}>
+            ${esc(f.path)}</label></td>
+          <td>${f.notes.map((note) => `<div class="late">${esc(note)}</div>`).join('')}</td></tr>`).join('')}
+      </tbody>
+    </table>` : '<h3>Nothing to push</h3>';
+  const notPushing = skipped.length ? `
+    <h3>${skipped.length} not pushed</h3>
+    <table class="list">
+      <thead><tr><th>Notebook</th><th>Why</th></tr></thead>
+      <tbody>${skipped.map((f) => `<tr><td>${esc(f.path)}</td><td>${esc(f.reason)}</td></tr>`).join('')}</tbody>
+    </table>` : '';
+  $('files-body').innerHTML = `
+    <p>These are the notebooks in <code>${esc(folder)}</code> you've edited since you pulled them. Pushing uploads
+      each one over its file in Canvas, the same as Canvas's Replace, so assignments that link to it give students your
+      version. Each file keeps its availability (locked, hidden, and lock and unlock dates). Only the ones you tick
+      are pushed.</p>` + pushing + notPushing;
+  $('files-go').hidden = !n;
+  updateFilesGo();
+}
+
+function pickedFiles() {
+  return [...document.querySelectorAll('.file-pick:checked')].map((box) => filesPlan.to_push[box.dataset.i]);
+}
+
+function updateFilesGo() {
+  const n = pickedFiles().length;
+  $('files-go').disabled = !n;
+  $('files-go').textContent = `Replace ${n} file${n === 1 ? '' : 's'} in Canvas`;
+}
+
+async function runFilesPush() {
+  $('files-go').disabled = true;
+  $('files-log').hidden = false;
+  try {
+    const response = await fetch('/api/course-files/push', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({files: pickedFiles().map(({path, sha256}) => ({path, sha256}))}),
+    });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      $('files-log').textContent += value;
+      $('files-log').scrollTop = $('files-log').scrollHeight;
+    }
+  } catch (err) {
+    $('files-log').textContent += `ERROR: ${err}\n`;
+  }
+  $('files-go').hidden = true;
+}
+
+$('push-files').addEventListener('click', openFilesPush);
+$('files-go').addEventListener('click', runFilesPush);
+$('files-close').addEventListener('click', () => $('files-dialog').close());
+$('files-body').addEventListener('change', (e) => { if (e.target.classList.contains('file-pick')) updateFilesGo(); });
+
+// ---- Process with AI: a batch on the server, started from home ----
+// It carries on if you open the assignment, switch problems, or reload. While it runs, poll its status; when the
+// open problem is done, reload what the model found for it.
+let aiStatus = {running: false, done: []};
+let polling = null;
+let processing = null;  // The assignment whose Process with AI dialog is open, and what's left to do in it
+
+const STEPS = [
+  ['split', 'Splitting', (left) => left.answers || left.students
+    ? `Works out which problem, or numbered part of one, each answer is for, moving any under the wrong one${left.answers ? ` (${plural(left.answers, 'answer')} to place)` : ''}, and flags students who changed a problem's wording or starter code${left.students ? ` (${plural(left.students, 'student')} to check)` : ''}.`
+    : 'Works out which problem, or part, each answer is for, and flags students who changed a problem itself. Nothing left to do.'],
+  ['tag', 'Tagging answers', (left, key) => `Reads ${key.path ? 'the answer key' : 'each problem (with no answer key, it writes its own solution)'}, lists what a correct answer needs, then marks which of those each response has and highlights where. Responses are sorted so similar ones are together. ${left.count ? `To do: ${[left.problems && plural(left.problems, 'problem'), left.responses && plural(left.responses, 'new response')].filter(Boolean).join(' and ')}.` : 'Nothing left to do.'}`],
+  ['mistakes', 'Checking for mistakes', (left) => left.deductions
+    ? `For each deduction you've applied, checks the other responses to its problem for the same mistake, and suggests the deduction where it finds it, for you to approve or dismiss (${plural(left.deductions, 'deduction')}, ${plural(left.count, 'response')} to check).`
+    : "For each deduction you've applied, checks the other responses for the same mistake. Nothing to check: apply some deductions first, or it has checked them all since they last changed."],
+];
+
+async function openProcess(a) {
+  processing = {assignment: a, left: null};
+  $('process-title').textContent = `Process ${a.name} with AI`;
+  $('process-body').innerHTML = '<p class="muted">Checking what there is to do…</p>';
+  $('process-note').textContent = '';
+  $('process-go').disabled = true;
+  $('process-dialog').showModal();
+  try {
+    processing.left = await getJSON(`/api/assignments/${a.id}/ai`);
+  } catch (err) {
+    $('process-body').innerHTML = `<p class="err">${esc(err.message)}</p>`;
+    return;
+  }
+  renderProcess();
+}
+
+function renderProcess() {
+  const {left} = processing;
+  const warnings = [
+    !left.n_problems && "No problems found in this assignment's notebooks, so there's nothing to process. See the assignment's page for why.",
+    left.key.path && left.key.stale && `The answer key ${left.key.path} changed since it was last run: run \`uv run src/answer_keys.py\` first, or the AI won't see the changes.`,
+    left.key.path && left.key.missing.length && `The answer key doesn't cover problem ${left.key.missing.join(', ')}, so the AI writes its own solution there.`,
+  ].filter(Boolean);
+  $('process-body').innerHTML = `
+    <p class="muted">The local model (through Ollama) works through what you pick, in the background. Nothing it finds
+      changes a grade until you approve it, and it skips what it has already done.</p>
+    ${left.ollama ? `<div class="notice warning">${inlineCode(left.ollama)}
+      <button type="button" class="open-ollama">Set up AI…</button></div>` : ''}
+    ${warnings.map((w) => `<div class="notice warning">${inlineCode(w)}</div>`).join('')}
+    ${STEPS.filter(([step]) => left.features[step]).map(([step, name, what]) => `
+      <label class="step ${left[step].count ? '' : 'nothing'}">
+        <input type="checkbox" name="${step}" ${left[step].count ? 'checked' : 'disabled'}>
+        <strong>${name} <span class="step-left">${left[step].count ? '' : '· nothing to do'}</span></strong>
+        <span class="what">${what(left[step], left.key)}</span>
+      </label>`).join('')}`;
+  updateProcessGo();
+}
+
+function updateProcessGo() {
+  const chosen = [...$('process-body').querySelectorAll('.step input:checked')].map((box) => box.name);
+  $('process-go').disabled = !chosen.length || Boolean(processing.left.ollama) || !processing.left.n_problems;
+  $('process-note').textContent = chosen.length ? 'It can take a while; you can keep grading meanwhile.' : '';
+  return chosen;
+}
+
+$('process-body').addEventListener('change', updateProcessGo);
+$('process-close').addEventListener('click', () => $('process-dialog').close());
+$('process-go').addEventListener('click', async () => {
+  const steps = updateProcessGo();
+  $('process-go').disabled = true;
+  try {
+    aiStatus = {...(await sendJSON('POST', `/api/assignments/${processing.assignment.id}/ai`, {steps})), done: []};
+  } catch (err) {
+    alert(err.message);
+    $('process-go').disabled = false;
+    return;
+  }
+  $('process-dialog').close();
+  renderHome();
+  pollAI();
+});
+
+async function pollAI() {
+  clearTimeout(polling);
+  const status = await getJSON('/api/ai');
+  const newlyDone = (status.done ?? []).filter((label) => !(aiStatus.done ?? []).includes(label));
+  const finished = aiStatus.running && !status.running;
+  aiStatus = {...status, done: status.done ?? []};
+  if (!$('home').hidden) {
+    if (finished) await loadAssignments();
+    else renderHome();
+  }
+  showAIStatus();
+  const here = String(status.assignment_id) === state.assignment;
+  // "split:*" when splitting is done, then "tag:<label>" and "mistakes:<label>" as each problem is
+  const labels = new Set(newlyDone.map((d) => d.split(':').slice(1).join(':')));
+  if (here && state.problem && newlyDone.includes('split:*') && !state.notebookUser) {
+    // Splitting may have moved answers between parts, and flagged students who changed the problem
+    await saving;
+    await showView(state.view);
+  } else if (here && state.problem && labels.has(state.problem.label)) {
+    state.ai = await getJSON(`/api/assignments/${state.assignment}/ai/${encodeURIComponent(state.problem.label)}`);
+    if (newlyDone.includes(`tag:${state.problem.label}`)) {
+      renderStatement();
+      orderCards();
+    }
+    const found = status.kind === 'candidates' && state.grading.deductions.some((d) => d.id === status.deduction_id);
+    if (found && !state.notebookUser && (!state.filter || state.filter === status.deduction_id)) {
+      setFilter(status.deduction_id);  // Show just the responses with it, including the new candidates
+    } else {
+      renderPanel();
+      refreshCards();
+    }
+  }
+  if (status.running) polling = setTimeout(pollAI, 2000);
+}
+
+// While grading, just a quiet note in the bar if the model is working on this assignment, and on the Find
+// candidates buttons
+function showAIStatus() {
+  const here = String(aiStatus.assignment_id) === state.assignment;
+  // A candidate search's result stays up until the model's next job
+  $('ai-status').hidden = !(here && (aiStatus.running || aiStatus.kind === 'candidates'));
+  $('ai-status').textContent = here ? `AI: ${aiStatus.message}` : '';
+  for (const button of document.querySelectorAll('.deductions .find')) {
+    const mine = aiStatus.running && aiStatus.kind === 'candidates' && aiStatus.deduction_id === button.closest('li').dataset.id;
+    button.disabled = aiStatus.running;
+    button.classList.toggle('busy', mine);
+    button.title = mine ? 'Finding candidates…' : aiStatus.running ? 'The model is busy' : 'Find candidates with AI';
+  }
+}
+
+async function findCandidates(deductionId) {
+  await saving;  // The model should see this deduction, and who it's applied to, as saved
+  const url = `/api/assignments/${state.assignment}/grading/${encodeURIComponent(state.problem.label)}`
+    + `/deductions/${deductionId}/candidates`;
+  const response = await fetch(url, {method: 'POST'});
+  if (!response.ok) {
+    alert((await response.json()).detail ?? `HTTP ${response.status}`);
+    return;
+  }
+  aiStatus = {...(await response.json()), done: []};
+  showAIStatus();
+  pollAI();
+}
+
+// ---- A student: their lateness on every assignment, linking to their submission on each ----
+
+async function showStudent(userId) {
+  // (Forget the open assignment, so going back to one reloads it, with any late days you changed here)
+  Object.assign(state, {assignment: null, view: null, problem: null, grading: null, ai: null, selected: null, notebookUser: null});
+  $('home').hidden = true;
+  $('grader').hidden = true;
+  $('student').hidden = false;
+  if (!state.setup) state.setup = await getJSON('/api/setup');
+  renderStudent(await getJSON(`/api/students/${userId}`));
+  window.scrollTo(0, 0);
+}
+
+// Their late days under each policy (which you can change for them), then their assignments, in Canvas's groups.
+// Each opens their notebook for it, or the assignment's submissions if they didn't submit one.
+function renderStudent(s) {
+  state.student = s;
+  $('student-name').textContent = s.name;
+  document.title = s.name;
+  $('student-grades').href = `${state.setup.course.url}/grades/${s.user_id}`;
+  const withDays = s.policies.filter((p) => p.allowed || p.default);
+  $('student-summary').textContent = withDays.map((p) => `${p.used} of ${plural(p.allowed, 'late day')} used`
+    + (withDays.length > 1 ? ` (${p.applies_to})` : '')).join(' · ');
+  $('student-late').innerHTML = `
+    <div class="late-allowance">
+      <h2>Late days</h2>
+      ${s.policies.length ? s.policies.map((p, k) => `
+        <div class="field">
+          <span>${esc(p.applies_to)}:</span>
+          <input type="number" min="0" step="1" value="${p.allowed}" class="allowance" data-policy="${k}"
+            aria-label="Late days for ${esc(p.applies_to)}">
+          <span>late days · ${p.used} used</span>
+          ${p.allowed !== p.default ? `<span class="muted">(the course gives ${p.default})</span>
+            <button type="button" class="reset" data-policy="${k}">Reset</button>` : ''}
+        </div>`).join('')
+        : '<p class="muted">This course has no late policy. Add one in Settings, on the home page.</p>'}
+    </div>`;
+  const groups = [...new Map(s.assignments.toSorted((a, b) => a.group_position - b.group_position)
+    .map((a) => [a.group ?? 'Assignments', 0])).keys()];
+  const head = `<thead><tr><th>Assignment</th><th>Due</th><th>Submitted</th><th>Days late</th><th>Late days used</th>
+    <th>Used so far</th><th>Late penalty</th><th></th></tr></thead>`;
+  $('student-sections').innerHTML = groups.map((group) => `
+    <section class="home-section"><h2>${esc(group)}</h2>
+      <table class="list">${head}<tbody>${s.assignments.filter((a) => (a.group ?? 'Assignments') === group).map((a) => {
+        const href = a.notebook ? `#a=${a.id}&v=0&u=${s.user_id}` : `#a=${a.id}&v=submissions`;
+        const late = !a.late ? '' : !a.applies ? '<span class="muted">No late policy</span>'
+          : a.used === a.days_late ? plural(a.days_late, 'day') : `${plural(a.days_late, 'day')} <span class="muted">(you count ${a.used})</span>`;
+        return `
+          <tr class="student-row ${a.penalty ? 'penalized' : a.used ? 'used' : ''}" data-href="${href}"
+            title="${a.notebook ? 'Open their notebook' : 'Open the assignment\'s submissions'}">
+            <td><a class="student-link" href="${href}">${esc(a.name)}</a></td>
+            <td class="due">${fmtDate(a.due_at)}</td>
+            <td class="${a.late || !a.submitted_at ? 'late' : ''}">${a.submitted_at ? `${fmtDate(a.submitted_at)}${a.late ? ' (late)' : ''}` : "Didn't submit"}</td>
+            <td>${late}</td>
+            <td>${a.free || ''}</td>
+            <td>${a.free ? `${a.used_so_far} of ${a.allowed}` : ''}</td>
+            <td class="${a.penalty ? 'late-days over' : ''}">${a.penalty ? `−${Math.round(a.penalty * 100)}%` : ''}</td>
+            <td><a class="canvas-link" href="${esc(a.speed_grader_url)}" target="_blank" rel="noopener"
+              title="Open their submission in Canvas's SpeedGrader, which shows their name">Canvas ↗</a></td>
+          </tr>`;
+      }).join('')}</tbody></table>
+    </section>`).join('') || '<p class="muted">No assignments pulled.</p>';
+}
+
+async function setAllowance(policy, days) {
+  try {
+    renderStudent(await sendJSON('PUT', `/api/students/${state.student.user_id}/late-days`, {policy, days}));
+  } catch (err) {
+    alert(`Couldn't save that: ${err.message}`);
+  }
+}
+
+$('student').addEventListener('change', (e) => {
+  const input = e.target.closest('.allowance');
+  if (input && input.value !== '') setAllowance(Number(input.dataset.policy), Math.max(0, Math.round(Number(input.value))));
+});
+$('student').addEventListener('click', (e) => {
+  const reset = e.target.closest('.reset');
+  if (reset) return setAllowance(Number(reset.dataset.policy), null);
+  const row = e.target.closest('tr.student-row');
+  if (row && !e.target.closest('a')) location.hash = row.dataset.href;
+});
+
+// ← on a student's page goes back where you came from (their notebook, say), or else home
+let navigated = false;
+window.addEventListener('hashchange', () => { navigated = true; }, {once: true});
+$('student-back').addEventListener('click', (e) => {
+  if (!navigated) return;
+  e.preventDefault();
+  history.back();
+});
+
+// ---- Assignment ----
+
+async function showAssignment(id, view, notebookUser) {
+  if (!state.setup) state.setup = await getJSON('/api/setup');
+  $('home').hidden = true;
+  $('student').hidden = true;
+  $('grader').hidden = false;
+  if (state.assignment !== String(id)) {
+    state.assignment = String(id);
+    [state.detail, state.problems] = await Promise.all([
+      getJSON(`/api/assignments/${id}`),
+      getJSON(`/api/assignments/${id}/problems`),
+    ]);
+    const {name, html_url, speed_grader_url} = state.detail.assignment;
+    $('assignment-name').textContent = name;
+    $('assignment-name').title = name;
+    document.title = name;
+    $('canvas-assignment').href = html_url;
+    $('canvas-speedgrader').href = speed_grader_url;
+    renderAssignmentWarnings();
+  }
+  // Without a view in the URL (i.e. opening it from home), go to the first problem you haven't finished reviewing
+  const valid = view === 'submissions' || (Number.isInteger(view) && view >= 0 && view < state.problems.length);
+  const unfinished = state.problems.findIndex((p) => !p.reviewed);
+  await showView(valid ? view : state.problems.length ? Math.max(unfinished, 0) : 'submissions');
+  // (The URL already names them, so this doesn't add to the history)
+  if (notebookUser && state.problem) await openNotebook(notebookUser, false);
+}
+
+// What about this assignment's materials makes grading it less reliable (see the README), folded once you've seen it
+function renderAssignmentWarnings() {
+  const {warnings} = state.detail;
+  const box = $('assignment-warnings');
+  box.hidden = !warnings.length;
+  const seen = `seen-warnings-${state.assignment}`;
+  box.open = localStorage.getItem(seen) !== warnings.join('\n');
+  box.innerHTML = `<summary>${plural(warnings.length, 'thing')} to check about this assignment</summary>
+    <ul>${warnings.map((w) => `<li class="warning-line">${inlineCode(w)}</li>`).join('')}</ul>`;
+  box.ontoggle = () => { if (!box.open) localStorage.setItem(seen, warnings.join('\n')); };
+}
+
+function renderTabs() {
+  const tab = (view, label, title, extra = '') => `
+    <button class="tab ${view === state.view ? 'active' : ''} ${extra}" data-view="${view}" title="${esc(title)}">${label}</button>`;
+  $('tabs').innerHTML = tab('submissions', 'Submissions', 'Every submission, its files, and its score after deductions')
+    + state.problems.map((p, i) => tab(
+      i, `${p.reviewed ? '✓ ' : ''}${esc(p.label)}`,
+      `${p.title}\n${p.n_answered} answered${p.reviewed ? ' · reviewed' : ''}`,
+      p.reviewed ? 'reviewed' : '',
+    )).join('')
+    + (state.notebookUser ? `
+      <button class="tab" id="close-notebook">← Back to all responses for problem ${esc(state.problem.label)}</button>` : '');
+  $('toggle-statement').hidden = state.view === 'submissions' || Boolean(state.notebookUser);
+  const what = state.problem?.key ? 'answer key' : 'problem';
+  $('toggle-statement').textContent = `${state.statementHidden ? 'Show' : 'Hide'} ${what}`;
+  showAIStatus();
+}
+
+// `keep`: {user, from}: show that student's response, coming from the problem above (from -1) or below (1)
+async function showView(view, keep = null) {
+  state.view = view;
+  Object.assign(state, {problem: null, grading: null, ai: null, selected: null, filter: null, notebookUser: null});
+  routed = `#a=${state.assignment}&v=${view}`;
+  history.replaceState(null, '', routed);
+  renderTabs();
+  if (view === 'submissions') {
+    await saving;  // So scores include the latest deductions
+    state.detail = await getJSON(`/api/assignments/${state.assignment}`);
+    $('view').innerHTML = renderSubmissions();
+  } else {
+    await saving;  // A change to this problem from a student's notebook may still be saving
+    const problem = await getJSON(`/api/assignments/${state.assignment}/problems/${view}`);
+    Object.assign(state, {
+      problem, grading: problem.grading, ai: problem.ai, outputCounts: countOutputs(problem),
+    });
+    $('view').innerHTML = `
+      <div class="problem-layout">
+        <aside id="statement"></aside>
+        <div class="responses">
+          <div id="filter-banner" hidden></div>
+          <div id="card-nav" class="card-nav">
+            <div class="students">
+              <button id="prev-student" type="button">← Previous student <kbd>←</kbd></button>
+              <span id="card-pos" class="pos muted"></span>
+              <button id="next-student" type="button">Next student <kbd>→</kbd></button>
+            </div>
+            <button id="prev-card" class="edge-dot" type="button"><span class="dot"></span><span class="what"></span></button>
+          </div>
+          ${problem.responses.map(renderResponse).join('')}
+          <div id="notebook" hidden></div>
+          <button id="next-card" class="edge-dot" type="button"><span class="dot"></span><span class="what"></span></button>
+        </div>
+        <aside class="panel" id="panel"></aside>
+      </div>`;
+    // (Before marking the AI's quotes: highlighting replaces code's text, which would lose the ones in code)
+    highlight($('view'));
+    renderStatement();
+    showKey();
+    renderTabs();
+    renderPanel();
+    orderCards();
+    refreshCards();
+  }
+  window.scrollTo(0, 0);
+  if (state.problem && keep && cardOf(keep.user)) {
+    select(keep.user, false, keep.from > 0 ? 'below' : 'above');
+    $('statement').classList.add(keep.from > 0 ? 'from-below' : 'from-above');
+    // (Coming up from the problem below, at the bottom of this one, as if scrolling on up)
+    if (keep.from < 0) window.scrollTo(0, document.documentElement.scrollHeight);
+  } else if (state.problem) {
+    selectFirstUnreviewed();
+  }
+}
+
+// ↑ / ↓ (at the top / bottom), the dots, or scrolling past the top / bottom: this student's response to the
+// previous / next problem
+let moving = false;
+async function stepProblem(direction) {
+  const target = state.view + direction;
+  if (moving || state.notebookUser || !state.selected || target < 0 || target >= state.problems.length) return;
+  moving = true;
+  try {
+    await showView(target, {user: state.selected, from: direction});
+  } finally {
+    moving = false;
+  }
+}
+
+// On the left: the problem (as its answer key copies it), the key's grading notes, then the rest of the key. Without
+// a key, the problem and the AI's solution to it, then what a correct response needs, as the AI read it.
+function renderStatement() {
+  const {problem} = state;
+  const solutions = state.ai.solutions ?? [];
+  // (A key lists them itself)
+  const needs = state.ai.requirements?.length && !problem.key ? `
+    <div class="needs"><div class="neighbor-label">What a correct response needs, as the AI read the key</div>
+      <ul>${state.ai.requirements.map((r, k) => `<li class="need-item" style="${needColor(k)}">${esc(r)}</li>`).join('')}</ul></div>` : '';
+  const shown = problem.key ? problem.key.answer.map(renderCell).join('') : problem.statement.map(renderCell).join('')
+    + (solutions.length ? `
+      <details class="solutions"><summary>The AI's solution${solutions.length === 1 ? '' : 's'}
+        (what it compared responses with)</summary>
+        ${solutions.map((s, i) => `
+          ${solutions.length > 1 ? `<div class="neighbor-label">Solution ${i + 1}${s.user_id == null ? ''
+            : `: another valid approach, from ${esc(aliasOf(s.user_id))}'s response`}</div>` : ''}
+          <div class="md">${md(s.text)}</div>`).join('')}
+      </details>` : '');
+  const box = (kind, label, paragraphs) => paragraphs?.length ? `
+    <div class="box ${kind}"><div class="col-label">${label}</div>
+      ${renderCell({type: 'markdown', source: paragraphs.join('\n\n')})}</div>` : '';
+  $('statement').innerHTML = `${box('question', 'Problem', problem.key?.question)}
+    ${box('grading', 'Grading', problem.key?.grading)}
+    <div class="box"><div class="col-label">${problem.key ? 'Answer key' : 'Problem'}</div>${shown}${needs}</div>`;
+  highlight($('statement'));
+  if (problem.key) colorNeeded($('statement'));
+}
+
+// Colors the items under "Needed:" in a key's grading notes, as the AI's tags for them are, if the AI has read them
+function colorNeeded(root) {
+  const items = [];
+  for (const li of root.querySelectorAll('li')) {
+    const label = li.querySelector(':scope > strong, :scope > p > strong');
+    if (label?.textContent.trim() !== 'Needed:') continue;
+    const under = li.querySelectorAll(':scope > ul > li');
+    items.push(...(under.length ? under : [li]));
+  }
+  // (Only if they're the ones the AI read, in the same order)
+  if (items.length !== (state.ai.requirements?.length ?? 0)) return;
+  items.forEach((li, k) => {
+    li.classList.add('need-item');
+    li.style.cssText = needColor(k);
+  });
+}
+
+// The left column, unless you've hidden it or a student's notebook is open
+function showKey() {
+  const hidden = Boolean(state.notebookUser) || state.statementHidden;
+  $('statement').hidden = hidden;
+  document.querySelector('.problem-layout').classList.toggle('no-key', hidden);
+  alignKey();
+}
+
+// A student's whole notebook, opened from their row: with every problem's deductions, to grade and review them all
+const notebookLink = (userId) => `#a=${state.assignment}&v=0&u=${userId}`;
+
+function renderSubmissions() {
+  const id = state.assignment;
+  const {assignment: a, n_students, n_submitted, submissions} = state.detail;
+  const linked = state.problems.length > 0;
+  const rows = submissions.map((s) => `
+    <tr class="${linked ? 'student-row' : ''}" data-user="${s.user_id}"
+      ${linked ? 'title="Open their notebook, with their deductions on every problem"' : ''}>
+      <td>${s.comments.some((c) => !c.reviewed) ? '<span class="star" title="Comments from them you haven\'t reviewed">★</span>' : ''}<a class="student-link" href="#s=${s.user_id}" title="Their page: every assignment of theirs, and their late days">${esc(s.name)}</a>${canvasLink(s.user_id)}</td>
+      <td class="${s.late || !s.submitted_at ? 'late' : ''}">${s.submitted_at ? `${fmtDate(s.submitted_at)}${s.late ? ' (late)' : ''}${s.replaced === 'comment' ? ' · from their comment' : s.replaced === 'upload' ? ' · uploaded by you' : ''}` : "Didn't submit"}
+        ${lateDays(s.late_days, s.user_id)}</td>
+      <td>${s.files.map((f) => `<a href="/files/${id}/${s.user_id}/${encodeURIComponent(f)}" target="_blank">${esc(f)}</a>`).join('<br>')}
+        <div class="replace-actions">
+          <button class="upload-submission" type="button" data-user="${s.user_id}" data-name="${esc(s.name)}"
+            title="Upload their submission yourself, e.g. files they emailed you">Upload…</button>
+          ${s.replaced === 'upload' ? `<button class="undo-upload" type="button" data-user="${s.user_id}"
+            title="Go back to what they submitted in Canvas">Undo upload</button>` : ''}
+        </div></td>
+      <td class="${s.deducted ? 'late' : ''}">${fmtPts(s.deducted)}</td>
+      <td>${s.score_after == null ? '' : `${s.score_after} / ${a.points_possible}`}</td>
+      <td>${s.score ?? ''}</td>
+      <td>${Object.entries(s.tags).map(([tag, labels]) => `
+        <span class="ptag">${esc(tag)}</span> <span class="muted">${labels.map(esc).join(', ')}</span>`).join('<br>')}</td>
+      <td><textarea class="general-comment" data-user="${s.user_id}" rows="1" aria-label="General comment"
+        placeholder="${s.files.some((f) => f.endsWith('.ipynb')) ? 'Added to the end of their comment' : 'Their whole comment: No submission if left empty'}"
+        >${esc(s.general_comment)}</textarea></td>
+      <td>${renderStudentComments(s.comments)}</td>
+    </tr>`).join('');
+  return `
+    <p class="muted submissions-meta">
+      Due ${fmtDate(a.due_at)} · ${a.points_possible ?? '–'} pts · ${n_submitted} of ${n_students} submitted ·
+      <a href="${esc(a.html_url)}" target="_blank">Open in Canvas</a>
+    </p>
+    <table class="list">
+      <thead><tr>
+        <th>Student</th><th>Submitted</th><th>Files</th><th>Deducted</th><th>Score after deductions</th>
+        <th>Score in Canvas</th><th>Private tags</th><th>General comment</th><th>Their comments</th>
+      </tr></thead>
+      <tbody>${rows || '<tr><td colspan="9" class="muted">No submissions pulled.</td></tr>'}</tbody>
+    </table>`;
+}
+
+// How late a submission was, how many of those days you count against them (a menu, to count fewer, e.g. none
+// for a minute late), any late penalty here (in red), and the late days they've used across the course
+function lateDays(used, userId) {
+  if (!used?.late && !used?.total) return '';
+  const options = Array.from({length: used.late + 1}, (_, n) => `
+    <option value="${n}" ${n === used.here ? 'selected' : ''}>${n}</option>`).join('');
+  const here = used.late ? `
+    <label title="How many of the days they were late count against them: their late days first, then the penalty">
+      Count <select class="late-count" data-user="${userId}" data-late="${used.late}">${options}</select>
+      of ${plural(used.late, 'day')} late</label> · ` : '';
+  const penalty = used.penalty ? ` · −${Math.round(used.penalty * 100)}% late penalty ⚠` : '';
+  const total = `<a href="#s=${userId}" title="Their lateness on every assignment">${used.allowed
+    ? `${used.total} of ${plural(used.allowed, 'late day')} used` : 'All their assignments'}</a>`;
+  return `<div class="late-days muted ${used.penalty ? 'over' : ''}">${here}${total}${penalty}</div>`;
+}
+
+async function setDaysCounted(select) {
+  const user = select.dataset.user;
+  const days = Number(select.value);
+  const response = await fetch(`/api/assignments/${state.assignment}/late-days/${user}`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({days: days === Number(select.dataset.late) ? null : days}),
+  });
+  if (!response.ok) {
+    alert(`Couldn't save that (HTTP ${response.status}).`);
+    return;
+  }
+  const data = await response.json();
+  if (state.notebookUser === String(user) && $('nb-feedback')) $('nb-feedback').outerHTML = renderFeedback(data);
+  if (state.view === 'submissions') {
+    state.detail = await getJSON(`/api/assignments/${state.assignment}`);
+    if (state.view === 'submissions') $('view').innerHTML = renderSubmissions();
+  }
+}
+
+// Comments a student left on their submission, each with a button to mark it reviewed
+function renderStudentComments(comments) {
+  if (!comments?.length) return '';
+  return `<div class="student-comments">${comments.map((c) => `
+    <div class="student-comment ${c.reviewed ? '' : 'unreviewed'}" data-comment="${c.id}">
+      <div class="text">${esc(c.comment)}</div>
+      ${c.files.length ? `<div class="files">${c.files.map((f) => `📎 ${esc(f)}`).join('<br>')}</div>` : ''}
+      <div class="meta">${fmtDate(c.created_at)}
+        <button class="review-comment ${c.reviewed ? 'done' : ''}" type="button">${c.reviewed ? '✓ Reviewed' : 'Mark reviewed'}</button>
+        ${c.files.length ? `<button class="use-comment ${c.submission ? 'done' : ''}" type="button" data-user="${c.user_id}"
+          title="${c.submission ? 'Their submission is these files. Click to undo.' : 'Make these files their submission, e.g. if they sent their notebook as a comment by mistake'}"
+          >${c.submission ? '✓ Their submission' : 'Use as submission'}</button>` : ''}
+      </div>
+    </div>`).join('')}</div>`;
+}
+
+// Makes the files on a student's comment their submission (submitted when they left the comment), or undoes that,
+// then pulls the assignment again and reloads
+async function useCommentFiles(box) {
+  const button = box.querySelector('.use-comment');
+  const undo = button.classList.contains('done');
+  if (!confirm(undo
+    ? 'Go back to the submission they made in Canvas? This pulls the assignment again from Canvas.'
+    : 'Make the files on this comment their submission, submitted when they left the comment (so late if that was '
+      + 'after the due date)? This replaces anything they submitted in Canvas here, and pulls the assignment again '
+      + 'from Canvas. Your grading of their old submission, if any, stays, so check it.')) return;
+  button.disabled = true;
+  button.textContent = 'Pulling…';
+  const url = `/api/assignments/${state.assignment}/replaced/${button.dataset.user}`;
+  const response = await fetch(url, undo ? {method: 'DELETE'} : {
+    method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({comment_id: Number(box.dataset.comment)}),
+  });
+  if (!response.ok) {
+    alert(`Couldn't do that: ${await errorText(response)}`);
+    button.disabled = false;
+    button.textContent = undo ? '✓ Their submission' : 'Use as submission';
+    return;
+  }
+  await saving;
+  location.reload();
+}
+
+// Why a request failed, from FastAPI's error detail if it sent one
+async function errorText(response) {
+  try {
+    const {detail} = await response.json();
+    return typeof detail === 'string' ? detail : JSON.stringify(detail);
+  } catch {
+    return `HTTP ${response.status}`;
+  }
+}
+
+// Uploading a student's submission yourself, e.g. files they emailed you
+function openUpload(button) {
+  $('upload-dialog').dataset.user = button.dataset.user;
+  $('upload-name').textContent = button.dataset.name;
+  $('upload-files').value = '';
+  const now = new Date();
+  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+  $('upload-time').value = now.toISOString().slice(0, 16);
+  $('upload-go').disabled = false;
+  $('upload-go').textContent = 'Upload';
+  $('upload-dialog').showModal();
+}
+
+async function runUpload() {
+  const files = [...$('upload-files').files];
+  if (!files.length) return alert('Choose their files first.');
+  if (!$('upload-time').value) return alert('Say when they sent them.');
+  const form = new FormData();
+  for (const file of files) form.append('files', file);
+  // The time you entered is local; send it with its time zone
+  form.append('submitted_at', new Date($('upload-time').value).toISOString());
+  $('upload-go').disabled = true;
+  $('upload-go').textContent = 'Uploading and pulling…';
+  const response = await fetch(`/api/assignments/${state.assignment}/replaced/${$('upload-dialog').dataset.user}`, {
+    method: 'POST', body: form,
+  });
+  if (!response.ok) {
+    alert(`Couldn't upload them: ${await errorText(response)}`);
+    $('upload-go').disabled = false;
+    $('upload-go').textContent = 'Upload';
+    return;
+  }
+  await saving;
+  location.reload();
+}
+
+async function undoUpload(button) {
+  if (!confirm('Delete the files you uploaded for them, and go back to what they submitted in Canvas? This pulls '
+    + 'the assignment again from Canvas.')) return;
+  button.disabled = true;
+  const response = await fetch(`/api/assignments/${state.assignment}/replaced/${button.dataset.user}`, {method: 'DELETE'});
+  if (!response.ok) {
+    alert(`Couldn't do that: ${await errorText(response)}`);
+    button.disabled = false;
+    return;
+  }
+  await saving;
+  location.reload();
+}
+
+$('upload-close').addEventListener('click', () => $('upload-dialog').close());
+$('upload-go').addEventListener('click', runUpload);
+
+// Marks a student's comment reviewed, or not, wherever it's shown
+async function reviewStudentComment(box) {
+  const id = Number(box.dataset.comment);
+  const reviewed = !box.querySelector('.review-comment').classList.contains('done');
+  const response = await fetch(`/api/student-comments/${id}`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({reviewed}),
+  });
+  if (!response.ok) {
+    alert(`Couldn't save that (HTTP ${response.status}).`);
+    return;
+  }
+  for (const s of state.detail?.submissions ?? []) for (const c of s.comments) if (c.id === id) c.reviewed = reviewed;
+  document.querySelectorAll(`.student-comment[data-comment="${id}"]`).forEach((el) => {
+    el.classList.toggle('unreviewed', !reviewed);
+    const button = el.querySelector('.review-comment');
+    button.classList.toggle('done', reviewed);
+    button.textContent = reviewed ? '✓ Reviewed' : 'Mark reviewed';
+    // Their row's star, in Submissions
+    const row = el.closest('tr');
+    const star = row?.querySelector('.star');
+    const pending = row && [...row.querySelectorAll('.student-comment.unreviewed')].length;
+    if (star && !pending) star.remove();
+    if (row && pending && !star) row.cells[0].insertAdjacentHTML('afterbegin', '<span class="star">★</span>');
+  });
+}
+
+// A student's submission in Canvas's SpeedGrader, for when you need to know who they really are
+const canvasLink = (userId) => `
+  <a class="canvas-link" href="${esc(`${state.detail.assignment.speed_grader_url}&student_id=${userId}`)}" target="_blank"
+    rel="noopener" title="Open their submission in Canvas's SpeedGrader, which shows their name">Canvas ↗</a>`;
+
+// A response's cells: from the version of their notebook shown, or the other one (.ipynb or .html export), if you've
+// switched to it
+function renderBody(r) {
+  const flipped = r.other && state.flipped.has(String(r.user_id));
+  const cells = flipped ? r.other.cells : r.cells;
+  const note = r.other ? `<div class="source-bar"><span>${flipped ? 'Their other version: ' : ''}Showing their
+    <strong>${r.other && flipped ? sourceName(r.other.source) : sourceName(r.source)}</strong>${!flipped && r.source === 'html'
+      ? ', which has more of their work than their .ipynb' : ''}</span>
+    <button class="source-toggle" type="button">Show their ${sourceName(flipped ? r.source : r.other.source)}</button></div>` : '';
+  return note + (!r.has_notebook ? '<p class="muted">No notebook submitted.</p>'
+    : cells.length ? cells.map((c) => (c.moved_from ? `<div class="moved-note"
+        title="The notebook's layout puts this cell under problem ${esc(c.moved_from)}, but the AI found it answers this one">
+        Moved here by the AI from problem ${esc(c.moved_from)}</div>` : '') + renderCell(c)).join('')
+    : `<p class="muted">No response${r.whole ? ' to this part' : ''}.</p>${renderNeighbors(r.neighbors)}`)
+    + (flipped ? '' : renderWhole(r));
+}
+
+const sourceName = (source) => source === 'html' ? '.html export' : '.ipynb';
+
+function renderResponse(r, i, responses) {
+  const body = renderBody(r);
+  return `
+    <article class="response ${r.cells.length ? '' : 'blank'}" data-user="${r.user_id}">
+      <div class="problem-title">${esc(state.problem.label)} <button class="review-btn" type="button"></button>
+        ${state.problem.extra_credit ? `<span class="ec muted" title="Once you've reviewed a response, its points, less any
+          you take off, are added to the grade (which can go above full marks). Blank responses earn nothing, and the
+          comment doesn't list points off here.">Extra credit</span>` : ''}</div>
+      <header title="Click to see their whole notebook">
+        <span class="alias">${esc(r.name)}</span>${canvasLink(r.user_id)}
+        ${r.late ? '<span class="chip late">Late</span>' : ''}
+        ${state.problem.flags[r.user_id] ? `<span class="chip flag" title="${esc(state.problem.flags[r.user_id].join('\n'))}">
+          ⚑ Changed the problem</span>` : ''}
+        ${r.source === 'html' ? `<span class="chip html-chip"
+          title="Their .html export has more of their work than their .ipynb (e.g. outputs they didn't save), so it's what's shown and graded">From their .html</span>` : ''}
+        ${differsFromHtml(r.cells) ? `<span class="chip html-chip"
+          title="Their .html export doesn't match their .ipynb here. The .html's code is shown, labelled.">.html ≠ .ipynb</span>` : ''}
+        <span class="deducted"></span>
+        <span class="ptags"></span>
+        <button class="ptag-add" type="button" title="Add a private tag. Students never see these.">+ Tag <kbd>t</kbd></button>
+        <form class="ptag-form" hidden>
+          <input name="tag" list="tag-names" placeholder="Private tag, e.g. looks like AI" required aria-label="Private tag">
+        </form>
+        <button class="aside-btn" type="button"></button>
+      </header>
+      <div class="cells">${body}</div>
+      <footer class="tags">
+        <div class="ai-needs" hidden></div>
+        <div class="suggestions" hidden></div>
+        <span class="tag-list"></span>
+        <button class="tag add" type="button" title="Add a deduction to this problem and apply it to this response">
+          + New deduction <kbd>n</kbd>
+        </button>
+        <form class="card-add" hidden>
+          <input name="text" placeholder="Feedback the student sees, e.g. Doesn't handle minutes" required aria-label="Feedback">
+          <input name="points" type="number" min="0" step="any" value="1" required aria-label="Points off">
+          <button>Add and apply</button>
+          <button type="button" class="cancel">Cancel</button>
+        </form>
+      </footer>
+    </article>`;
+}
+
+function renderCell(cell) {
+  // (Markdown from an .html export is already rendered)
+  if (cell.type === 'markdown') return `<div class="md">${cell.rendered ? sanitize(cell.source) : md(cell.source)}</div>`;
+  const lang = cell.type === 'code' ? 'language-python' : 'nohighlight';
+  const outputs = (cell.outputs ?? []).map(renderOutput).join('');
+  const code = `
+    <pre class="code"><code class="${lang}">${esc(cell.source)}</code></pre>
+    ${outputs ? `<div class="outputs">${outputs}</div>` : ''}`;
+  // Their .html export can have code their .ipynb doesn't (e.g. they exported before saving)
+  if (cell.from_html) return `
+    <div class="from-html"><div class="html-label">From their .html export; their .ipynb doesn't have this</div>${code}</div>`;
+  if (cell.html_version) return `
+    <div>${code}</div>
+    <div class="from-html"><div class="html-label">Their .html export has this version instead</div>${renderCell({...cell.html_version})}</div>`;
+  return `<div>${code}</div>`;
+}
+
+const differsFromHtml = (cells) => cells.some((c) => c.from_html || c.html_version);
+
+// For a part of a problem with numbered parts: all the student's cells for the problem, in case one that answers this
+// part was put in another
+function renderWhole(r) {
+  if (!r.whole?.length || r.whole.length === r.cells.length) return '';
+  const how = r.split_by === 'model' ? 'by the AI' : `by matching words${aiOn('split') ? ', until the AI splits it' : ''}`;
+  return `
+    <details class="neighbors">
+      <summary>All ${r.whole.length} of their cells for problem ${esc(state.problem.parent)} (split into parts ${how}),
+        in case one for this part ended up in another</summary>
+      ${r.whole.map(renderCell).join('')}
+    </details>`;
+}
+
+// A blank response's neighbors: the student's responses to the problems around it, in case they answered it there
+function renderNeighbors(neighbors) {
+  if (!neighbors?.length) return '';
+  return `
+    <details class="neighbors">
+      <summary>Show their response${neighbors.length === 1 ? '' : 's'} to problem ${neighbors.map((n) => esc(n.label)).join(' and ')},
+        in case they answered this there</summary>
+      ${neighbors.map((n) => `<div class="neighbor-label">Problem ${esc(n.label)}</div>${n.cells.map(renderCell).join('')}`).join('')}
+    </details>`;
+}
+
+function renderOutput(output) {
+  if (output.kind === 'image') return `<img src="${esc(output.data)}" alt="Cell output">`;
+  const shown = output.kind === 'html' ? `<div class="out-html">${sanitize(output.data)}</div>`
+    : `<pre class="out ${output.kind === 'error' ? 'err' : ''}">${esc(output.data)}</pre>`;
+  const description = describeLong(output);
+  return description ? `<details class="long"><summary>${description}</summary>${shown}</details>` : shown;
+}
+
+// Outputs longer than this collapse to a one-line description
+const LONG_LINES = 10;
+const LONG_CHARS = 1000;
+
+// How many students' responses to a problem have each (non-image) output, so a long output that many share (e.g. a
+// dataset's documentation) can say so
+function countOutputs(problem) {
+  const counts = new Map();
+  for (const r of problem.responses) {
+    const outputs = new Set(r.cells.flatMap((c) => (c.outputs ?? []).filter((o) => o.kind !== 'image').map((o) => o.data.trim())));
+    for (const data of outputs) counts.set(data, (counts.get(data) ?? 0) + 1);
+  }
+  return counts;
+}
+
+// What a long output is, e.g. "Output · 62 lines · same as 20 other students", then its first line and its last (for
+// an error, just its last), which often sums it up (e.g. "Length: 218, dtype: str"); null if it isn't long
+function describeLong(output) {
+  const data = output.data.trim();
+  const lines = data.split('\n');
+  const rows = output.kind === 'html' ? ((data.split(/<tbody/i)[1] ?? data).match(/<tr[\s>]/gi) ?? []).length : 0;
+  if (output.kind === 'html' ? rows <= LONG_LINES : lines.length <= LONG_LINES && data.length <= LONG_CHARS) return null;
+  const what = output.kind === 'error' ? '<strong class="err">Error</strong>'
+    : output.kind === 'html' ? '<strong>Table</strong>'
+    : /^(Requirement already satisfied|Collecting |Successfully installed)/m.test(data) ? '<strong>pip install log</strong>'
+    : '<strong>Output</strong>';
+  const size = output.kind === 'html' ? `${rows} rows`
+    : lines.length > LONG_LINES ? `${lines.length} lines` : `${data.length.toLocaleString()} characters`;
+  const others = (state.outputCounts.get(data) ?? 1) - 1;
+  const shared = others ? ` · same as ${others} other student${others === 1 ? '' : 's'}` : '';
+  const shown = lines.filter((line) => line.trim());
+  const ends = output.kind === 'html' ? [] : output.kind === 'error' ? shown.slice(-1)
+    : shown.length > 1 ? [shown[0], shown.at(-1)] : shown;
+  return `${what} · ${size}${shared}${ends.length ? `<span class="first">${ends.map((line) => esc(line.trim())).join(' … ')}</span>` : ''}`;
+}
+
+// ---- Deductions ----
+
+const appliedTo = (userId) => state.grading.applied[userId] ?? [];
+const dismissedFor = (userId) => state.grading.dismissed[userId] ?? [];
+const tagsOf = (userId) => state.grading.tags[userId] ?? [];
+
+// The model's reason for each deduction it suggests for a student (from checking for mistakes), leaving out ones
+// already applied or dismissed
+function suggestedFor(userId) {
+  const reasons = {};
+  for (const d of state.grading.deductions) {
+    const reason = state.ai.candidates?.[d.id]?.[userId];
+    if (reason && !appliedTo(userId).includes(d.id) && !dismissedFor(userId).includes(d.id)) reasons[d.id] = reason;
+  }
+  return reasons;
+}
+
+function setApplied(userId, deductionId, on, g = state.grading) {
+  const without = (ids) => (ids ?? []).filter((i) => i !== deductionId);
+  g.applied[userId] = on ? [...without(g.applied[userId]), deductionId] : without(g.applied[userId]);
+  // Removing a deduction also dismisses the model's suggestion of it, so it doesn't come back
+  g.dismissed[userId] = on ? without(g.dismissed[userId]) : [...without(g.dismissed[userId]), deductionId];
+}
+
+// Approve (apply) or dismiss suggestions on a response
+function resolve(userId, deductionIds, approve) {
+  if (!deductionIds.length) return;
+  for (const id of deductionIds) setApplied(userId, id, approve);
+  updateCard(userId);
+  updateCounts();
+  save();
+}
+
+const cardOf = (userId) => document.querySelector(`.response[data-user="${userId}"]`);
+
+function updateCard(userId) {
+  const card = cardOf(userId);
+  const aside = isSetAside(userId);
+  card.classList.toggle('set-aside', aside);
+  card.querySelector('.aside-btn').innerHTML = aside ? 'Bring back' : 'Set aside <kbd>s</kbd>';
+  card.querySelector('.aside-btn').title = aside ? 'Move it back to its place' : 'Move it to the bottom to review later';
+  const reviewed = isReviewed(userId);
+  card.classList.toggle('reviewed', reviewed);
+  card.querySelector('.review-btn').innerHTML = reviewed ? '✓ Reviewed' : 'Mark reviewed <kbd>r</kbd>';
+  card.querySelector('.review-btn').title = reviewed ? 'Mark as not reviewed' : 'Mark reviewed and go to the next response';
+  const applied = new Set(appliedTo(userId));
+  const total = state.grading.deductions.filter((d) => applied.has(d.id)).reduce((sum, d) => sum + d.points, 0);
+  const deducted = card.querySelector('.deducted');
+  deducted.textContent = fmtPts(total);
+  deducted.title = state.problem.points == null ? '' : `of ${fmtWorth(state.problem.points)}`;
+  const mine = tagsOf(userId);
+  card.querySelector('.ptags').innerHTML = tagNames().map((tag) => `
+    <button class="ptag ${mine.includes(tag) ? '' : 'off'}" data-tag="${esc(tag)}"
+      title="${mine.includes(tag) ? 'Private tag. Click to remove it.' : 'Click to tag this response.'}">${esc(tag)}</button>`).join('');
+  const suggested = suggestedFor(userId);
+  card.querySelector('.tag-list').innerHTML = state.grading.deductions.map((d, i) => `
+    <button class="tag ${applied.has(d.id) ? 'on' : d.id in suggested ? 'suggested' : ''}" data-deduction="${d.id}" title="${esc(d.text)}">
+      ${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}
+      ${d.points ? `<span class="pts">${fmtPts(d.points)}</span>` : ''}
+      <span class="text">${esc(d.text) || '<em>No feedback yet</em>'}</span>
+    </button>`).join('');
+  const pendingHere = state.grading.deductions.filter((d) => d.id in suggested);
+  card.classList.toggle('has-suggestions', Boolean(pendingHere.length));
+  card.querySelector('.suggestions').hidden = !pendingHere.length;
+  card.querySelector('.suggestions').innerHTML = pendingHere.map((d, i) => `
+    <div class="suggestion" data-deduction="${d.id}">
+      <span class="why"><strong>Suggested${d.points ? ` ${fmtPts(d.points)}` : ''}</strong> ${esc(d.text)}
+        <span class="muted">— ${esc(suggested[d.id])}</span></span>
+      <button class="approve" title="Apply this deduction">Approve${i ? '' : ' <kbd>a</kbd>'}</button>
+      <button class="dismiss" title="Don't apply this deduction">Dismiss${i ? '' : ' <kbd>d</kbd>'}</button>
+    </div>`).join('');
+  const review = state.ai.reviews?.[userId];
+  const needs = card.querySelector('.ai-needs');
+  const items = review?.requirements ?? [];
+  needs.hidden = !items.length || !hasResponse(userId);
+  needs.innerHTML = items.length ? `<span class="muted">AI found:</span>` + items.map((q, k) => `
+    <span class="need ${q.met ? 'met' : 'unmet'}" style="${needColor(k)}" title="${esc(q.met
+      ? (q.quote ? `Highlighted in the response: “${q.quote}”` : 'Done, the AI says, but it couldn’t quote where')
+      : 'The AI didn’t find this in the response')}">${q.met ? '✓' : '✗'} ${esc(q.point)}</span>`).join('') : '';
+  markQuotes(card, items);
+}
+
+function renderPanel() {
+  if (state.notebookUser) return renderStudentPanel();
+  const {label, points} = state.problem;
+  $('panel').innerHTML = `
+    <div class="panel-head">
+      <h3>Problem ${esc(label)}${points == null ? '' : ` <span class="muted">· ${fmtWorth(points)}</span>`}</h3>
+      <span id="progress" class="muted"></span>
+    </div>
+    <ol class="deductions">${state.grading.deductions.map(renderDeduction).join('')}</ol>
+    <form id="add-deduction">
+      <input name="points" type="number" min="0" step="any" value="1" required aria-label="Points off">
+      <input name="text" placeholder="Feedback, e.g. Doesn't handle minutes" required aria-label="Feedback">
+      <button>Add</button>
+    </form>
+    <div id="tag-panel"></div>
+    <p class="muted" id="save-status"></p>
+    <details class="help">
+      <summary>Shortcuts</summary>
+      <dl>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next student (in a notebook, previous / next problem)</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Same student's previous / next problem, at the top / bottom of a response or scrolling past it</dd>
+        <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Toggle a deduction</dd>
+        <dt><kbd>a</kbd> <kbd>d</kbd></dt><dd>Approve / dismiss the AI's first suggested deduction</dd>
+        <dt><kbd>n</kbd></dt><dd>New deduction</dd>
+        <dt><kbd>t</kbd></dt><dd>Private tag</dd>
+        <dt><kbd>r</kbd></dt><dd>Mark reviewed and go to the next</dd>
+        <dt><kbd>s</kbd></dt><dd>Set aside and go to the next</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close a student's whole notebook</dd>
+      </dl>
+      <p>Click a deduction or tag to apply it (✎ edits a deduction), or its count to show only the responses with it.
+        Click a response's header to see their whole notebook.</p>
+    </details>`;
+  updateCounts();
+  renderTagPanel();
+  updateProgress();
+  showAIStatus();
+}
+
+const SPARKLE = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">'
+  + '<path fill="currentColor" d="M8 0l1.9 5.1L15 7l-5.1 1.9L8 14l-1.9-5.1L1 7l5.1-1.9zM13 11l.8 2.2L16 14l-2.2.8L13 17l-.8-2.2L10 14l2.2-.8z"/></svg>';
+
+// Click a deduction to apply it to (or remove it from) the response shown, or its counts to show only the responses
+// with it. ✎ edits its points and text in place.
+function renderDeduction(d, i) {
+  return `
+    <li data-id="${d.id}" class="deduction ${state.filter === d.id ? 'filtering' : ''}"
+      title="Click to apply to the response shown, or remove it">
+      <span class="key">${i < 9 ? i + 1 : ''}</span>
+      <span class="minus">${d.points ? '−' : ''}</span>
+      <input class="pts" type="number" min="0" step="any" value="${d.points}" aria-label="Points off" readonly>
+      <textarea class="text" rows="1" aria-label="Feedback" readonly>${esc(d.text)}</textarea>
+      <button class="edit" title="Edit its points and feedback" aria-label="Edit this deduction">✎</button>
+      ${aiOn('mistakes') ? `<button class="find" title="Find candidates with AI" aria-label="Find candidates with AI">${SPARKLE}</button>` : ''}
+      <button class="del" title="Delete this deduction" aria-label="Delete this deduction">×</button>
+      <button class="counts" title="Show only the responses with this deduction"></button>
+    </li>`;
+}
+
+const aliasOf = (userId) => state.problem.responses.find((r) => String(r.user_id) === String(userId))?.name ?? userId;
+
+function updateCounts() {
+  for (const li of document.querySelectorAll('.deductions li.deduction')) {
+    const id = li.dataset.id;
+    const applied = Object.values(state.grading.applied).filter((ids) => ids.includes(id)).length;
+    const toReview = state.problem.responses.filter((r) => id in suggestedFor(r.user_id)).length;
+    li.querySelector('.counts').textContent = `${applied} applied` + (toReview ? ` · ${toReview} suggested to review` : '');
+  }
+  markPanel();
+  updateCardNav();
+}
+
+// ---- Reviewing responses ----
+
+const isReviewed = (userId) => state.grading.reviewed_users.some((u) => String(u) === String(userId));
+const isSetAside = (userId) => state.grading.set_aside.some((u) => String(u) === String(userId));
+
+// In the AI's order, if it's graded the problem, or else as they came. Set-aside responses go at the bottom, in the
+// order you set them aside.
+function orderCards() {
+  const byId = Object.fromEntries(state.problem.responses.map((r) => [String(r.user_id), r]));
+  // Once the AI has graded the problem, similar responses together
+  const rank = new Map((state.ai.order ?? []).map((u, k) => [String(u), k]));
+  const sorted = state.problem.responses.toSorted((a, b) =>
+    (rank.get(String(a.user_id)) ?? rank.size) - (rank.get(String(b.user_id)) ?? rank.size));
+  const aside = state.grading.set_aside.map(String).filter((u) => u in byId);
+  const ordered = [...sorted.filter((r) => !aside.includes(String(r.user_id))), ...aside.map((u) => byId[u])];
+  ordered.forEach((r) => {
+    const card = cardOf(r.user_id);
+    card.parentElement.insertBefore(card, $('notebook'));
+  });
+  updateCardNav();
+}
+
+// The next response after this one that still needs reviewing, preferring ones not set aside. Counts every
+// response being shown, even while one student's notebook is open.
+function nextToReview(userId) {
+  const cards = [...document.querySelectorAll('.response')].filter((card) => !state.filter || matchesFilter(card.dataset.user));
+  const i = cards.findIndex((card) => card.dataset.user === String(userId));
+  const after = [...cards.slice(i + 1), ...cards.slice(0, Math.max(i, 0))].filter((card) => !isReviewed(card.dataset.user));
+  return (after.find((card) => !isSetAside(card.dataset.user)) ?? after[0])?.dataset.user;
+}
+
+function setAside(userId, on) {
+  const next = on ? nextToReview(userId) : null;
+  const others = state.grading.set_aside.filter((u) => String(u) !== String(userId));
+  state.grading.set_aside = on ? [...others, Number(userId)] : others;
+  orderCards();
+  updateCard(userId);
+  save();
+  if (state.notebookUser && next) closeNotebook();
+  if (next) select(next, true);
+  else if (!on) select(userId, true);
+}
+const visibleCards = () => [...document.querySelectorAll('.response:not([hidden])')];
+
+function updateProgress() {
+  const n = state.problem.responses.length;
+  const done = state.problem.responses.filter((r) => isReviewed(r.user_id)).length;
+  if ($('progress')) {
+    $('progress').textContent = done === n ? `✓ All ${n} reviewed` : `${done} / ${n} reviewed`;
+    $('progress').classList.toggle('ok', done === n);
+  }
+  const problem = state.problems[state.view];
+  if (problem.reviewed !== (done === n)) {
+    problem.reviewed = done === n;
+    renderTabs();
+  }
+}
+
+function setReviewed(userId, on) {
+  const others = state.grading.reviewed_users.filter((u) => String(u) !== String(userId));
+  state.grading.reviewed_users = on ? [...others, Number(userId)] : others;
+  updateCard(userId);
+  updateProgress();
+  updateCardNav();
+  save();
+  const next = on && nextToReview(userId);
+  if (next) {
+    if (state.notebookUser) closeNotebook();
+    select(next, true);
+  }
+}
+
+// Go to the first response that needs you: with a suggestion to review when showing one deduction's responses,
+// otherwise the first one you haven't reviewed
+function selectFirstUnreviewed() {
+  const cards = visibleCards();
+  const first = (state.filter && cards.find((card) => card.classList.contains('has-suggestions')))
+    || cards.find((card) => !isReviewed(card.dataset.user)) || cards[0];
+  if (first) select(first.dataset.user, true);
+}
+
+// ---- Showing only the responses with one deduction, or private tag ----
+
+// The filter is a deduction's id, or "tag:<name>" for a private tag
+function matchesFilter(userId) {
+  if (state.filter.startsWith('tag:')) return tagsOf(userId).includes(state.filter.slice(4));
+  return appliedTo(userId).includes(state.filter) || state.filter in suggestedFor(userId);
+}
+
+function toggleFilter(id) {
+  setFilter(state.filter === id ? null : id);
+}
+
+function setFilter(id) {
+  state.filter = id;
+  state.notebookUser = null;
+  showResponses();
+  renderPanel();
+  refreshCards();
+  window.scrollTo(0, 0);
+  selectFirstUnreviewed();
+}
+
+// Which responses show: one student's (with their whole notebook), those with the filtered deduction, or all
+function showResponses() {
+  const notebook = state.notebookUser;
+  for (const r of state.problem.responses) {
+    cardOf(r.user_id).hidden = Boolean(notebook) || (Boolean(state.filter) && !matchesFilter(r.user_id));
+  }
+  $('notebook').hidden = !notebook;
+  $('card-nav').hidden = Boolean(notebook);
+  $('next-card').hidden = Boolean(notebook);
+  showKey();
+  $('toggle-statement').hidden = Boolean(notebook) || state.view === 'submissions';
+  renderTabs();
+  const banner = $('filter-banner');
+  const d = state.grading.deductions.find((d) => d.id === state.filter);
+  const tag = state.filter?.startsWith('tag:') ? state.filter.slice(4) : null;
+  banner.hidden = Boolean(notebook) || (!d && !tag);
+  if (!notebook && (d || tag)) {
+    const n = visibleCards().length;
+    const what = d ? `with <strong>${d.points ? `${fmtPts(d.points)} ` : ''}${esc(d.text)}</strong>`
+      : `with the private tag <span class="ptag">${esc(tag)}</span>`;
+    banner.innerHTML = `
+      <span class="what">Showing ${n} response${n === 1 ? '' : 's'} ${what}</span>
+      <button id="clear-filter">Show all responses</button>`;
+  }
+}
+
+// ---- A student's whole notebook ----
+
+// `source`: "ipynb" or "html" for that version of their notebook, rather than the one shown by default
+async function openNotebook(userId, addToHistory = true, source = null) {
+  await saving;  // So the comment shown includes your latest deductions
+  const url = (label) => `/api/assignments/${state.assignment}/grading/${encodeURIComponent(label)}`;
+  const [data, gradings] = await Promise.all([
+    getJSON(`/api/assignments/${state.assignment}/notebooks/${userId}${source ? `?source=${source}` : ''}`),
+    // Every problem's grading; the open problem's is the one already loaded
+    Promise.all(state.problems.map(async (p) => [p.label, p.label === state.problem.label ? state.grading : await getJSON(url(p.label))])),
+  ]);
+  state.notebookUser = String(userId);
+  state.allGradings = Object.fromEntries(gradings);
+  state.noSubmission = Boolean(data.feedback?.no_submission);
+  $('notebook').innerHTML = renderNotebook(data);
+  highlight($('notebook'));
+  showResponses();
+  renderPanel();
+  select(userId, false);
+  window.scrollTo(0, 0);
+  routed = `#a=${state.assignment}&v=${state.view}&u=${userId}`;
+  if (addToHistory) history.pushState(null, '', routed);
+  else history.replaceState(null, '', routed);
+  state.notebookInHistory = addToHistory;
+}
+
+function closeNotebook(updateHistory = true) {
+  const userId = state.notebookUser;
+  state.notebookUser = null;
+  $('notebook').innerHTML = '';
+  showResponses();
+  renderPanel();
+  if (updateHistory) {
+    // Opened here with a click: step back, as the browser's Back would. Otherwise just change the URL.
+    if (state.notebookInHistory) history.back();
+    else history.replaceState(null, '', `#a=${state.assignment}&v=${state.view}`);
+  }
+  routed = `#a=${state.assignment}&v=${state.view}`;
+  if (userId) select(userId, true);
+}
+
+function renderNotebook(data) {
+  const {cells, files, flags} = data;
+  const flagsAt = {};
+  for (const f of flags) (flagsAt[f.template_index] ??= []).push(f.explanation);
+  let html = renderFeedback(data);
+  // Which version of their notebook this is, and a switch to the other
+  const {shown, other, showing} = data.sources ?? {};
+  if (other) html += `
+    <div class="nb-cell source-bar"><span>Showing their <strong>${sourceName(showing)}</strong>${showing === shown && shown === 'html'
+      ? ', which has more of their work than their .ipynb' : ''}</span>
+      <button class="nb-source-toggle" type="button" data-source="${showing === shown ? other : shown}">Show their
+        ${sourceName(showing === shown ? other : shown)}</button></div>`;
+  const mismatched = cells.filter((c) => c.from_html || c.html_version).length;
+  if (mismatched) html += `
+    <div class="nb-cell from-html">Their .html export doesn't match their .ipynb in ${mismatched} code cell${mismatched === 1 ? '' : 's'}
+      (they may have exported before saving). The .html's code is shown where it differs, labelled.</div>`;
+  if (!cells.length) {
+    const links = files.map((f) => `<a href="/files/${state.assignment}/${state.notebookUser}/${encodeURIComponent(f)}" target="_blank">${esc(f)}</a>`);
+    html += `<div class="nb-cell">No notebook submitted.${links.length ? ` Their files: ${links.join(', ')}` : ''}</div>`;
+  }
+  html += flags.length ? `
+    <div class="nb-flags"><strong>⚑ The model thinks they changed the assignment</strong>
+      <ul>${flags.map((f) => `<li>${f.problem ? `Problem ${esc(f.problem)}: ` : ''}${esc(f.explanation)}</li>`).join('')}</ul>
+    </div>` : '';
+  let problem;
+  let removed = [];  // Removed cells in a row collapse into one
+  const flushRemoved = () => {
+    if (removed.length) html += `
+      <details class="nb-cell removed"><summary>${removed.length} assignment cell${removed.length === 1 ? '' : 's'} removed</summary>
+        ${removed.map(renderCell).join('')}</details>`;
+    removed = [];
+  };
+  for (const cell of cells) {
+    if (cell.problem !== problem) {
+      flushRemoved();
+      problem = cell.problem;
+      if (problem) html += `
+        <div class="nb-problem ${problem === state.problem.label ? 'current' : ''}" data-label="${esc(problem)}">Problem ${esc(problem)}</div>`;
+    }
+    const flagged = flagsAt[cell.template_index];
+    if (cell.kind === 'removed' && !flagged) {
+      removed.push(cell);
+      continue;
+    }
+    flushRemoved();
+    const label = {changed: 'Changed from the assignment', removed: 'Removed from the assignment'}[cell.kind];
+    html += `
+      <div class="nb-cell ${cell.kind}">
+        ${label ? `<div class="nb-label">${label}</div>` : ''}
+        ${flagged ? `<div class="nb-flag">⚑ ${flagged.map(esc).join(' ')}</div>` : ''}
+        ${renderCell(cell)}
+        ${cell.kind === 'changed' ? `<details class="nb-original"><summary>Show the original</summary>${renderCell(cell.original)}</details>` : ''}
+      </div>`;
+  }
+  flushRemoved();
+  return html;
+}
+
+// What pushing grades would send this student, and the private tags you've given them
+// What pushing would send them, their late days and comments on their submission, and their private tags
+function renderFeedback({feedback, tags, comments, late_days: late}) {
+  if (!feedback) return '';
+  // Their comment without the general comment, to preview the general comment as you type it. With no notebook, the
+  // general comment is the whole comment ("No submission" if empty).
+  const general = feedback.general_comment;
+  const base = feedback.no_submission ? ''
+    : general && feedback.comment.endsWith(general) ? feedback.comment.slice(0, -general.length).trimEnd() : feedback.comment;
+  const unreviewed = feedback.unreviewed.length ? `
+    <p class="muted">Not pushed until you've reviewed their response to problem ${feedback.unreviewed.map(esc).join(', ')}.</p>` : '';
+  const tagEntries = Object.entries(tags);
+  return `
+    <div class="nb-feedback" id="nb-feedback">
+      <h3>What they'd get</h3>
+      <div class="score">${feedback.score} / ${feedback.points_possible}</div>
+      <pre class="comment" data-base="${esc(base)}" data-empty="${feedback.no_submission ? 'No submission' : ''}"
+        ${feedback.comment ? '' : 'hidden'}>${esc(feedback.comment)}</pre>
+      <label class="general">${feedback.no_submission ? 'Their comment, in place of "No submission"' : 'General comment, added to the end of theirs'}
+        <textarea class="general-comment" data-user="${feedback.user_id}" rows="1"
+          placeholder="e.g. Please submit both .ipynb and .html files in the future.">${esc(feedback.general_comment)}</textarea>
+      </label>
+      ${unreviewed}
+      ${lateDays(late, feedback.user_id)}
+      ${comments?.length ? `<div class="general">Their comments on their submission</div>${renderStudentComments(comments)}` : ''}
+      ${tagEntries.length ? `
+        <div class="tags-line"><span class="muted">Private tags:</span>
+          ${tagEntries.map(([tag, labels]) => `<span class="ptag">${esc(tag)}</span>
+            <span class="muted">${labels.map((l) => `problem ${esc(l)}`).join(', ')}</span>`).join('')}
+        </div>` : ''}
+    </div>`;
+}
+
+// ---- In a student's notebook: their deductions on every problem ----
+// Click one to apply or remove it for them, and mark each problem reviewed for them, so you can grade a student at a
+// time. The panel follows the problem you're looking at in their notebook.
+
+// The students in the order of the open problem's responses
+const studentOrder = () => [...document.querySelectorAll('.response')].map((card) => card.dataset.user);
+
+function renderStudentPanel() {
+  const user = state.notebookUser;
+  const order = studentOrder();
+  const i = order.indexOf(user);
+  const unreviewed = state.problems.filter((p) => !isReviewedOn(p.label, user)).length;
+  $('panel').innerHTML = `
+    <div class="panel-head"><h3>${esc(aliasOf(user))}${canvasLink(user)}
+      <a class="canvas-link" href="#s=${user}" title="Their lateness on every assignment, and links to each">All their work</a></h3>
+      <span class="muted" id="student-score"></span></div>
+    <div class="student-nav">
+      <button id="prev-student" type="button" ${i <= 0 ? 'disabled' : ''}>← Previous student</button>
+      <button id="next-student" type="button" ${i < 0 || i >= order.length - 1 ? 'disabled' : ''}>Next student →</button>
+      <button id="review-all" type="button" ${unreviewed ? '' : 'disabled'}
+        title="Mark their response to every problem reviewed">✓ Mark all reviewed</button>
+    </div>
+    ${state.problems.map((p) => {
+      const g = state.allGradings[p.label];
+      const applied = g.applied[user] ?? [];
+      const reviewed = isReviewedOn(p.label, user);
+      return `
+        <section class="sp-problem" data-label="${esc(p.label)}">
+          <h4 title="Go to this problem in their notebook">Problem ${esc(p.label)}${p.points == null ? '' : ` <span class="muted">· ${fmtWorth(p.points)}</span>`}
+            <button class="sp-review ${reviewed ? 'done' : ''}" type="button" data-label="${esc(p.label)}">
+              ${reviewed ? '✓ Reviewed' : 'Mark reviewed'}</button></h4>
+          <div class="sp-tags">${g.deductions.map((d) => `
+            <button class="tag ${applied.includes(d.id) ? 'on' : ''}" data-label="${esc(p.label)}" data-deduction="${d.id}">
+              ${d.points ? `<span class="pts">${fmtPts(d.points)}</span>` : ''}<span class="text">${esc(d.text)}</span>
+            </button>`).join('') || '<span class="muted">No deductions yet</span>'}</div>
+        </section>`;
+    }).join('')}
+    <p class="muted" id="save-status"></p>`;
+  updateStudentScore();
+  studentPanelLabel = null;
+  syncStudentPanel(true);
+}
+
+function updateStudentScore() {
+  const user = state.notebookUser;
+  let off = 0;
+  for (const g of Object.values(state.allGradings)) {
+    for (const d of g.deductions) if ((g.applied[user] ?? []).includes(d.id)) off += d.points;
+  }
+  const {points_possible: possible, scoring} = state.detail.assignment;
+  $('student-score').textContent = state.noSubmission ? `0 / ${possible} · No submission`
+    : `${+Math.max(0, possible - off * scoring.scale).toFixed(2)} / ${possible}`;
+}
+
+const isReviewedOn = (label, user) => state.allGradings[label].reviewed_users.some((u) => String(u) === String(user));
+
+// Marks the open student's response to one or more problems reviewed, or not
+async function setReviewedFor(labels, on) {
+  const user = state.notebookUser;
+  for (const label of labels) {
+    const g = state.allGradings[label];
+    const others = g.reviewed_users.filter((u) => String(u) !== user);
+    g.reviewed_users = on ? [...others, Number(user)] : others;
+    save(label, g);
+    if (label === state.problem.label) {
+      updateCard(user);
+      updateProgress();
+    }
+  }
+  renderStudentPanel();
+  // Problems' tabs show whether you've reviewed every response
+  await saving;
+  state.problems = await getJSON(`/api/assignments/${state.assignment}/problems`);
+  renderTabs();
+  const data = await getJSON(`/api/assignments/${state.assignment}/feedback/${user}`);
+  if ($('nb-feedback') && state.notebookUser === user) $('nb-feedback').outerHTML = renderFeedback(data);
+}
+
+async function toggleForStudent(button) {
+  const {label, deduction} = button.dataset;
+  const g = state.allGradings[label];
+  const user = state.notebookUser;
+  const on = !(g.applied[user] ?? []).includes(deduction);
+  setApplied(user, deduction, on, g);
+  button.classList.toggle('on', on);
+  updateStudentScore();
+  save(label, g);
+  if (label === state.problem.label) {
+    updateCard(user);
+    updateCounts();
+  }
+  // Refresh the comment they'd get
+  await saving;
+  const data = await getJSON(`/api/assignments/${state.assignment}/feedback/${user}`);
+  if ($('nb-feedback') && state.notebookUser === user) $('nb-feedback').outerHTML = renderFeedback(data);
+}
+
+// Highlight (and scroll the panel to) the problem you're looking at: the last one scrolled past, or until you
+// scroll to one, the problem you came from
+let studentPanelLabel = null;
+
+function syncStudentPanel(force = false) {
+  if (!state.notebookUser) return;
+  const line = $('sticky').offsetHeight + 16;
+  const passed = [...document.querySelectorAll('#notebook .nb-problem')].filter((el) => el.getBoundingClientRect().top <= line);
+  const label = passed.length ? passed.at(-1).dataset.label : state.problem.label;
+  if (label === studentPanelLabel && !force) return;
+  studentPanelLabel = label;
+  const panel = $('panel');
+  const sections = [...panel.querySelectorAll('.sp-problem')];
+  sections.forEach((section) => section.classList.toggle('current', section.dataset.label === label));
+  const section = sections.find((s) => s.dataset.label === label);
+  if (section) {
+    const top = section.offsetTop - panel.querySelector('.panel-head').offsetHeight - 12;
+    panel.scrollTo({top, behavior: force ? 'auto' : 'smooth'});
+  }
+}
+
+window.addEventListener('scroll', () => syncStudentPanel(), {passive: true});
+
+const highlight = (root) => root.querySelectorAll('pre.code code').forEach((el) => window.hljs?.highlightElement(el));
+
+// Whether a student wrote anything for the problem shown
+const hasResponse = (userId) => Boolean(state.problem?.responses.find((r) => String(r.user_id) === String(userId))?.cells.length);
+
+// The AI's quotes from each response (what shows it does what a correct response needs), highlighted where they are in
+// its card, with the CSS Custom Highlight API (so code that highlight.js split into many elements still matches). Ranges
+// by card; all of them make up the one highlight.
+const quoteRanges = new Map();
+
+// Each thing a correct response needs has its own color, the kth of NEED_COLORS (wrapping around)
+const NEED_COLORS = 6;
+const needColor = (k) => `--need: var(--need-${k % NEED_COLORS})`;
+
+function markQuotes(card, items) {
+  if (!window.CSS?.highlights) return;
+  const ranges = [];
+  const root = card.querySelector('.cells');
+  const quotes = items.map((q, k) => ({quote: q.quote, color: k % NEED_COLORS})).filter((q, k) => items[k].met && q.quote);
+  if (root && quotes.length) {
+    // The card's text, with each run of whitespace as one space, and where each character of it is
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let text = '';
+    const at = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (let i = 0; i < node.data.length; i++) {
+        const space = /\s/.test(node.data[i]);
+        if (space && (text === '' || text.endsWith(' '))) continue;
+        text += space ? ' ' : node.data[i];
+        at.push([node, i]);
+      }
+    }
+    for (const {quote, color} of quotes) {
+      // As quoted, or without markdown's formatting characters or list markers (the card shows markdown rendered)
+      const plain = quote.replace(/^\s*(\d+[.)]|[-*+])\s+/gm, '').replace(/[*_`#>]/g, '');
+      for (const probe of [quote, plain].map((q) => q.replace(/\s+/g, ' ').trim())) {
+        const start = probe.length > 1 ? text.indexOf(probe) : -1;
+        if (start < 0) continue;
+        // (Static: a live range collapses when its card is moved, e.g. to reorder the cards)
+        const [startContainer, startOffset] = at[start];
+        const [endContainer, end] = at[start + probe.length - 1];
+        ranges.push({color, range: new StaticRange({startContainer, startOffset, endContainer, endOffset: end + 1})});
+        break;
+      }
+    }
+  }
+  quoteRanges.set(card.dataset.user, ranges);
+  const all = [...quoteRanges.values()].flat();
+  for (let color = 0; color < NEED_COLORS; color++) {
+    CSS.highlights.set(`ai-quote-${color}`, new Highlight(...all.filter((r) => r.color === color).map((r) => r.range)));
+  }
+  // A quote in a long output you haven't opened can't be seen: its summary says it's there
+  card.querySelectorAll('details.long > summary.has-quote').forEach((s) => s.classList.remove('has-quote'));
+  for (const {range} of ranges) {
+    const details = range.startContainer.parentElement?.closest('details.long');
+    if (details && !range.startContainer.parentElement.closest('summary')) {
+      details.querySelector(':scope > summary').classList.add('has-quote');
+    }
+  }
+}
+
+// Every private tag used anywhere in this assignment
+function tagNames() {
+  return [...new Set([...state.problem.tag_names, ...Object.values(state.grading.tags).flat()])].sort();
+}
+
+// Click a tag to put it on (or take it off) the response shown, or its count to show only the responses with it
+function renderTagPanel() {
+  if (!$('tag-panel')) return;
+  const names = tagNames();
+  $('tag-panel').hidden = !names.length;
+  $('tag-panel').innerHTML = `
+    <h4>Private tags</h4>
+    <ul>${names.map((tag) => {
+      const n = Object.values(state.grading.tags).filter((tags) => tags.includes(tag)).length;
+      return `
+        <li class="tag-row ${state.filter === `tag:${tag}` ? 'filtering' : ''}" data-tag="${esc(tag)}"
+          title="Click to tag the response shown, or untag it">
+          <span class="ptag">${esc(tag)}</span>
+          <button class="count-btn" type="button" title="Show only the responses with this tag">${n} on this problem</button>
+        </li>`;
+    }).join('')}</ul>`;
+  markPanel();
+}
+
+// Lets you change a deduction's points and feedback, until you click away from it
+function editDeduction(li) {
+  li.classList.add('editing');
+  li.querySelectorAll('.pts, .text').forEach((input) => { input.readOnly = false; });
+  const text = li.querySelector('.text');
+  text.focus();
+  text.setSelectionRange(text.value.length, text.value.length);
+}
+
+$('view').addEventListener('focusout', (e) => {
+  const li = e.target.closest('.deductions li.editing');
+  if (!li || li.contains(e.relatedTarget)) return;
+  li.classList.remove('editing');
+  li.querySelectorAll('.pts, .text').forEach((input) => { input.readOnly = true; });
+});
+
+function toggle(userId, deductionId) {
+  setApplied(userId, deductionId, !appliedTo(userId).includes(deductionId));
+  updateCard(userId);
+  updateCounts();
+  save();
+}
+
+// Shows one response: the rest are hidden, so scrolling stays within it. `from` ("below", "above", "right" or
+// "left") is the side it comes in from, when stepping to it.
+function select(userId, scroll, from = null) {
+  state.selected = String(userId);
+  document.querySelectorAll('.response').forEach((card) => {
+    card.classList.toggle('selected', card.dataset.user === state.selected);
+    card.classList.remove('from-below', 'from-above', 'from-right', 'from-left');
+  });
+  if (from) cardOf(userId).classList.add(`from-${from}`);
+  if (scroll && !state.notebookUser) window.scrollTo(0, 0);
+  updateCardNav();
+  alignKey();
+  markPanel();
+}
+
+// The answer key's and the deductions panel's tops level with the response's (scrolled to the top: further down,
+// they're pinned below the bar). In a student's notebook, the panel stays where it is.
+window.addEventListener('resize', () => alignKey());
+function alignKey() {
+  const card = state.selected && cardOf(state.selected);
+  if ($('panel') && state.notebookUser) $('panel').style.marginTop = '';
+  if (!card || state.notebookUser || window.scrollY > 0) return;
+  for (const side of [$('statement'), $('panel')]) {
+    if (!side || side.hidden) continue;
+    // (Not when they're stacked, on a narrow screen)
+    if (getComputedStyle(side).position !== 'sticky') {
+      side.style.marginTop = '';
+      continue;
+    }
+    // (From the layout's top, not the side's, which being pinned may sit lower than it would)
+    const top = card.getBoundingClientRect().top - side.parentElement.getBoundingClientRect().top;
+    side.style.marginTop = `${Math.max(top, 0)}px`;
+  }
+}
+
+// Where the shown response is among those you can step through, and how many are left to review
+function updateCardNav() {
+  if (!$('card-pos')) return;
+  const cards = visibleCards();
+  const i = cards.findIndex((card) => card.dataset.user === state.selected);
+  const left = cards.filter((card) => !isReviewed(card.dataset.user)).length;
+  $('card-pos').textContent = cards.length ? `${i + 1} of ${cards.length}${left ? ` · ${left} to review` : ' · all reviewed'}` : 'No responses';
+  $('prev-student').disabled = i <= 0;
+  $('next-student').disabled = i < 0 || i >= cards.length - 1;
+  // This student's responses to the problems before and after
+  const above = state.problems[state.view - 1];
+  const below = state.problems[state.view + 1];
+  $('prev-card').disabled = !above;
+  $('next-card').disabled = !below;
+  $('prev-card').querySelector('.what').textContent = above ? `↑ ${above.label}` : 'The first problem';
+  $('next-card').querySelector('.what').textContent = below ? `${below.label} ↓` : 'The last problem';
+  $('prev-card').title = above ? `Their response to ${above.label} (↑ at the top, or keep scrolling up)` : '';
+  $('next-card').title = below ? `Their response to ${below.label} (↓ at the bottom, or keep scrolling down)` : '';
+}
+
+// In the sidebar, the deductions and tags on the shown response
+function markPanel() {
+  if (!state.selected || state.notebookUser) return;
+  const applied = appliedTo(state.selected);
+  const suggested = suggestedFor(state.selected);
+  for (const li of document.querySelectorAll('.deductions li.deduction')) {
+    li.classList.toggle('applied', applied.includes(li.dataset.id));
+    li.classList.toggle('suggested-here', li.dataset.id in suggested);
+  }
+  const tags = tagsOf(state.selected);
+  for (const row of document.querySelectorAll('.tag-row')) row.classList.toggle('on', tags.includes(row.dataset.tag));
+}
+
+function addDeduction(text, points) {
+  const deduction = {id: crypto.randomUUID().slice(0, 8), text: text.trim(), points: parseFloat(points)};
+  state.grading.deductions.push(deduction);
+  return deduction;
+}
+
+// The "+ New deduction" form on a response card
+function openCardAdd(card) {
+  card.querySelector('.tag.add').hidden = true;
+  card.querySelector('.card-add').hidden = false;
+  card.querySelector('.card-add [name=text]').focus();
+}
+
+function closeCardAdd(card) {
+  const form = card.querySelector('.card-add');
+  form.reset();
+  form.hidden = true;
+  card.querySelector('.tag.add').hidden = false;
+}
+
+// ---- Private tags ----
+
+function setTags(userId, tags) {
+  state.grading.tags[userId] = tags;
+  refreshCards();  // A new tag shows on every response
+  renderTagPanel();
+  save();
+}
+
+function openTagForm(card) {
+  // Offer every tag used anywhere in this assignment
+  $('tag-names').innerHTML = tagNames().map((tag) => `<option value="${esc(tag)}">`).join('');
+  card.querySelector('.ptag-add').hidden = true;
+  card.querySelector('.ptag-form').hidden = false;
+  card.querySelector('.ptag-form input').focus();
+}
+
+function closeTagForm(card) {
+  const form = card.querySelector('.ptag-form');
+  form.reset();
+  form.hidden = true;
+  card.querySelector('.ptag-add').hidden = false;
+}
+
+function refreshCards() {
+  state.problem.responses.forEach((r) => updateCard(r.user_id));
+}
+
+// ---- Saving ----
+// Saves run one at a time, so an older save can't land after a newer one. `pending` holds the latest grading
+// of each problem with unsaved changes; `saving` resolves once everything is saved.
+const pending = new Map();
+let saving = Promise.resolve();
+let busy = false;
+
+function setStatus(text, isError = false) {
+  const status = $('save-status');
+  if (!status) return;
+  status.textContent = text;
+  status.classList.toggle('err', isError);
+}
+
+function save(label = state.problem.label, grading = state.grading) {
+  const key = JSON.stringify([state.assignment, label]);
+  pending.set(key, grading);
+  if (busy) return;
+  busy = true;
+  setStatus('Saving…');
+  saving = (async () => {
+    try {
+      while (pending.size) {
+        const [key, grading] = pending.entries().next().value;
+        pending.delete(key);
+        const [assignment, label] = JSON.parse(key);
+        const response = await fetch(`/api/assignments/${assignment}/grading/${encodeURIComponent(label)}`, {
+          method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(grading),
+        });
+        if (!response.ok) {
+          if (!pending.has(key)) pending.set(key, grading);
+          throw new Error(`HTTP ${response.status}`);
+        }
+      }
+      setStatus('All changes saved');
+    } catch (err) {
+      setStatus(`Not saved (${err.message}). Make another change to retry.`, true);
+    } finally {
+      busy = false;
+    }
+  })();
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (busy || pending.size) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+// ---- Events ----
+
+$('tabs').addEventListener('click', (e) => {
+  if (e.target.id === 'close-notebook') {
+    closeNotebook();
+    return;
+  }
+  const tab = e.target.closest('[data-view]');
+  if (tab) showView(tab.dataset.view === 'submissions' ? 'submissions' : Number(tab.dataset.view));
+});
+
+$('toggle-statement').addEventListener('click', () => {
+  state.statementHidden = !state.statementHidden;
+  showKey();
+  renderTabs();
+});
+
+$('view').addEventListener('click', (e) => {
+  // Submissions: anywhere on a student's row (but its links and comment box) opens their notebook
+  // Switching between their .ipynb and .html export
+  if (e.target.closest('.nb-source-toggle')) {
+    openNotebook(state.notebookUser, false, e.target.closest('.nb-source-toggle').dataset.source);
+    return;
+  }
+  const flip = e.target.closest('.source-toggle');
+  if (flip) {
+    const card = flip.closest('.response');
+    const user = card.dataset.user;
+    if (state.flipped.has(user)) state.flipped.delete(user);
+    else state.flipped.add(user);
+    card.querySelector('.cells').innerHTML = renderBody(state.problem.responses.find((r) => String(r.user_id) === user));
+    highlight(card);
+    markQuotes(card, state.ai.reviews?.[user]?.requirements ?? []);
+    return;
+  }
+  const commentBox = e.target.closest('.review-comment') && e.target.closest('.student-comment');
+  if (commentBox) {
+    reviewStudentComment(commentBox);
+    return;
+  }
+  const filesBox = e.target.closest('.use-comment') && e.target.closest('.student-comment');
+  if (filesBox) {
+    useCommentFiles(filesBox);
+    return;
+  }
+  const uploadButton = e.target.closest('.upload-submission');
+  if (uploadButton) {
+    openUpload(uploadButton);
+    return;
+  }
+  const undoUploadButton = e.target.closest('.undo-upload');
+  if (undoUploadButton) {
+    undoUpload(undoUploadButton);
+    return;
+  }
+  const studentRow = e.target.closest('tr.student-row');
+  if (studentRow && !e.target.closest('a, textarea, input, button, .student-comments')) {
+    location.hash = notebookLink(studentRow.dataset.user);
+  }
+  if (!state.problem) return;
+  if (state.notebookUser && e.target.closest('#panel')) {
+    const button = e.target.closest('.sp-problem .tag[data-deduction]');
+    if (button) toggleForStudent(button);
+    const review = e.target.closest('.sp-review');
+    if (review) {
+      setReviewedFor([review.dataset.label], !isReviewedOn(review.dataset.label, state.notebookUser));
+      return;
+    }
+    if (e.target.id === 'review-all') setReviewedFor(state.problems.map((p) => p.label), true);
+    if (e.target.id === 'prev-student' || e.target.id === 'next-student') {
+      const order = studentOrder();
+      const next = order[order.indexOf(state.notebookUser) + (e.target.id === 'next-student' ? 1 : -1)];
+      if (next) openNotebook(next, false);
+    }
+    const heading = e.target.closest('.sp-problem h4');
+    if (heading) {
+      const label = heading.closest('.sp-problem').dataset.label;
+      [...document.querySelectorAll('#notebook .nb-problem')].find((el) => el.dataset.label === label)?.scrollIntoView({block: 'start'});
+      syncStudentPanel();
+    }
+    return;
+  }
+  const card = e.target.closest('.response');
+  const tag = e.target.closest('.tag[data-deduction]');
+  if (tag) toggle(card.dataset.user, tag.dataset.deduction);
+  if (e.target.closest('.tag.add')) openCardAdd(card);
+  if (e.target.closest('.card-add .cancel')) closeCardAdd(card);
+  if (e.target.closest('.ptag-add')) openTagForm(card);
+  const ptag = e.target.closest('.response .ptag');
+  if (ptag) {
+    const tags = tagsOf(card.dataset.user);
+    const tag = ptag.dataset.tag;
+    setTags(card.dataset.user, tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag]);
+  }
+  const tagRow = e.target.closest('.tag-row');
+  if (tagRow && e.target.closest('.count-btn')) {
+    toggleFilter(`tag:${tagRow.dataset.tag}`);
+  } else if (tagRow && state.selected) {
+    const tags = tagsOf(state.selected);
+    const tag = tagRow.dataset.tag;
+    setTags(state.selected, tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag]);
+  }
+  const edge = e.target.closest('#prev-card, #next-card, #prev-student, #next-student');
+  if (edge?.id === 'prev-card' || edge?.id === 'next-card') stepProblem(edge.id === 'next-card' ? 1 : -1);
+  if (edge?.id === 'prev-student' || edge?.id === 'next-student') step(edge.id === 'next-student' ? 1 : -1);
+  const decision = e.target.closest('.suggestions .approve, .suggestions .dismiss');
+  if (decision) {
+    const one = decision.closest('.suggestion');
+    const ids = one ? [one.dataset.deduction] : Object.keys(suggestedFor(card.dataset.user));
+    resolve(card.dataset.user, ids, decision.classList.contains('approve'));
+  }
+  if (e.target.closest('.review-btn')) setReviewed(card.dataset.user, !isReviewed(card.dataset.user));
+  if (e.target.closest('.aside-btn')) setAside(card.dataset.user, !isSetAside(card.dataset.user));
+  if (e.target.id === 'clear-filter') setFilter(null);
+  if (e.target.id === 'close-notebook') closeNotebook();
+  if (e.target.closest('.response > header') && !e.target.closest('button, input, form, a')) openNotebook(card.dataset.user);
+  const row = e.target.closest('.deductions li');
+  if (row && e.target.closest('.find')) {
+    findCandidates(row.dataset.id);
+  } else if (row && e.target.closest('.edit')) {
+    editDeduction(row);
+  } else if (row && e.target.closest('.counts')) {
+    toggleFilter(row.dataset.id);
+  } else if (row && !row.classList.contains('editing') && !e.target.closest('button') && state.selected) {
+    toggle(state.selected, row.dataset.id);
+  }
+  if (card && !e.target.closest('a, .review-btn, .aside-btn')) select(card.dataset.user, false);
+
+  const del = e.target.closest('.del');
+  if (del) {
+    const id = del.closest('li').dataset.id;
+    const n = Object.values(state.grading.applied).filter((ids) => ids.includes(id)).length;
+    if (n && !confirm(`Remove this deduction from ${n} student${n === 1 ? '' : 's'}?`)) return;
+    state.grading.deductions = state.grading.deductions.filter((d) => d.id !== id);
+    for (const [user, ids] of Object.entries(state.grading.applied)) state.grading.applied[user] = ids.filter((i) => i !== id);
+    if (state.filter === id) setFilter(null);
+    renderPanel();
+    refreshCards();
+    save();
+  }
+});
+
+async function saveGeneralComment(textarea) {
+  const user = textarea.dataset.user;
+  const response = await fetch(`/api/assignments/${state.assignment}/comments/${user}`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: textarea.value}),
+  });
+  if (!response.ok) {
+    alert(`Couldn't save the comment (HTTP ${response.status}).`);
+    return;
+  }
+  const data = await response.json();
+  if (state.notebookUser === String(user) && $('nb-feedback')) $('nb-feedback').outerHTML = renderFeedback(data);
+}
+
+$('view').addEventListener('input', (e) => {
+  if (!e.target.classList.contains('general-comment') || !e.target.closest('#nb-feedback')) return;
+  const preview = $('nb-feedback').querySelector('.comment');
+  preview.textContent = [preview.dataset.base, e.target.value.trim()].filter(Boolean).join('\n\n') || preview.dataset.empty;
+  preview.hidden = !preview.textContent;
+});
+
+$('view').addEventListener('change', (e) => {
+  if (e.target.classList.contains('general-comment')) {
+    saveGeneralComment(e.target);
+    return;
+  }
+  if (e.target.classList.contains('late-count')) {
+    setDaysCounted(e.target);
+    return;
+  }
+  const li = e.target.closest('.deductions li');
+  if (!li) return;
+  const deduction = state.grading.deductions.find((d) => d.id === li.dataset.id);
+  if (e.target.classList.contains('pts')) {
+    const points = parseFloat(e.target.value);
+    if (!(points >= 0)) { e.target.value = deduction.points; return; }
+    deduction.points = points;
+    li.querySelector('.minus').textContent = points ? '−' : '';
+  } else {
+    deduction.text = e.target.value.trim();
+  }
+  refreshCards();
+  save();
+});
+
+$('view').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const card = e.target.closest('.response');
+  const form = new FormData(e.target);
+  if (e.target.classList.contains('ptag-form')) {
+    const tag = form.get('tag').trim();
+    closeTagForm(card);
+    if (tag && !tagsOf(card.dataset.user).includes(tag)) setTags(card.dataset.user, [...tagsOf(card.dataset.user), tag]);
+    return;
+  }
+  const deduction = addDeduction(form.get('text'), form.get('points'));
+  if (card) {
+    // Added from a response: apply it to that student too
+    closeCardAdd(card);
+    state.grading.applied[card.dataset.user] = [...appliedTo(card.dataset.user), deduction.id];
+  }
+  renderPanel();
+  refreshCards();
+  save();
+  if (!card) document.querySelector('#add-deduction [name=text]').focus();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && e.target.closest?.('.card-add, .ptag-form')) {
+    const card = e.target.closest('.response');
+    if (e.target.closest('.card-add')) closeCardAdd(card);
+    else closeTagForm(card);
+    return;
+  }
+  // (Not while typing; a deduction's read-only fields, focused by clicking it, don't count)
+  const typing = e.target.closest?.('input:not([readonly]), textarea:not([readonly]), select');
+  if (!state.problem || typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape' && state.notebookUser && !document.querySelector('dialog[open]')) {
+    closeNotebook();
+    return;
+  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    step(e.key === 'ArrowRight' ? 1 : -1);
+  } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !state.notebookUser) {
+    // At the top / bottom of a response, their response to the previous / next problem; otherwise they scroll it
+    const direction = e.key === 'ArrowDown' ? 1 : -1;
+    if (!(direction > 0 ? atBottom() : atTop())) return;
+    stepProblem(direction);
+  } else if (/^[1-9]$/.test(e.key) && state.selected) {
+    const deduction = state.grading.deductions[Number(e.key) - 1];
+    if (deduction) toggle(state.selected, deduction.id);
+  } else if (e.key === 's' && state.selected) {
+    setAside(state.selected, !isSetAside(state.selected));
+  } else if (e.key === 'r' && state.selected) {
+    setReviewed(state.selected, !isReviewed(state.selected));
+  } else if (e.key === 'n' && state.selected) {
+    openCardAdd(cardOf(state.selected));
+  } else if ((e.key === 'a' || e.key === 'd') && state.selected) {
+    const first = cardOf(state.selected).querySelector('.suggestion');
+    if (first) resolve(state.selected, [first.dataset.deduction], e.key === 'a');
+  } else if (e.key === 't' && state.selected) {
+    openTagForm(cardOf(state.selected));
+  } else {
+    return;
+  }
+  e.preventDefault();
+});
+
+// ← / →: the previous / next response being shown, or in a student's notebook, their previous / next problem
+function step(direction) {
+  if (state.notebookUser) {
+    const sections = [...document.querySelectorAll('#notebook .nb-problem')];
+    // A problem you've jumped to sits 12px below the sticky header
+    const line = $('sticky').offsetHeight + 12;
+    const target = direction > 0
+      ? sections.find((el) => el.getBoundingClientRect().top > line + 4)
+      : sections.findLast((el) => el.getBoundingClientRect().top < line - 4);
+    target?.scrollIntoView({block: 'start'});
+    syncStudentPanel();
+    return;
+  }
+  const cards = visibleCards();
+  const i = cards.findIndex((card) => card.dataset.user === state.selected);
+  const next = cards[i < 0 ? 0 : Math.max(0, Math.min(cards.length - 1, i + direction))];
+  if (next && next.dataset.user !== state.selected) select(next.dataset.user, true, direction > 0 ? 'right' : 'left');
+}
+
+// Scrolling past the top or bottom of a response, by this much, goes to the student's response to the previous or
+// next problem. Only scrolling you start there counts, so a fling that carries you to the bottom doesn't go on.
+const PULL = 450;
+const PAUSE = 200;  // ms without scrolling that ends one scroll and starts another
+// (`swallow`: the rest of the scroll that went on to another response, which shouldn't also scroll that one)
+const overscroll = {amount: 0, direction: 0, armed: false, swallow: false, last: 0, timer: null};
+const atTop = () => window.scrollY <= 1;
+const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+
+function showPull(direction, share) {
+  for (const [id, d] of [['prev-card', -1], ['next-card', 1]]) {
+    $(id)?.querySelector('.dot').style.setProperty('--pull', d === direction ? Math.min(share, 1) : 0);
+  }
+}
+
+function resetPull() {
+  overscroll.amount = 0;
+  showPull(0, 0);
+}
+
+window.addEventListener('wheel', (e) => {
+  if (!state.problem || state.notebookUser || !e.deltaY || e.target.closest?.('#statement, #panel, dialog')) return;
+  const now = performance.now();
+  const direction = Math.sign(e.deltaY);
+  if (now - overscroll.last > PAUSE) Object.assign(overscroll, {armed: true, swallow: false});  // A new scroll
+  overscroll.last = now;
+  if (moving || overscroll.swallow) {
+    e.preventDefault();
+    return;
+  }
+  clearTimeout(overscroll.timer);
+  overscroll.timer = setTimeout(resetPull, PAUSE);
+  const there = direction > 0 ? atBottom() : atTop();
+  const edge = direction > 0 ? $('next-card') : $('prev-card');
+  if (!there || !edge || edge.disabled || direction !== overscroll.direction) {
+    // (Scrolling that reaches the edge only counts once you start scrolling again)
+    if (!there) overscroll.armed = false;
+    overscroll.direction = direction;
+    resetPull();
+    return;
+  }
+  if (!overscroll.armed) return;
+  overscroll.amount += Math.abs(e.deltaY) * (e.deltaMode === 1 ? 16 : 1);
+  showPull(direction, overscroll.amount / PULL);
+  if (overscroll.amount >= PULL) {
+    resetPull();
+    Object.assign(overscroll, {armed: false, swallow: true});
+    stepProblem(direction);
+  }
+}, {passive: false});
+
+// Keep the deductions panel and scroll targets just below the sticky header, whatever its height
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--sticky-h', `${$('sticky').offsetHeight}px`);
+}).observe($('sticky'));
+
+route();
+pollAI();
+</script>
+</body>
+</html>

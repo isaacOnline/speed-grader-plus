@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.ruff_cache/
+.DS_Store
+# Your settings and Canvas token
+config.json
+secrets.json
+# Each course's files, students' submissions and your grading (see the README)
+courses/
+**/.quarto/
+# marimo session caches (e.g. from `uv run answer_keys.py`)
+__marimo__/

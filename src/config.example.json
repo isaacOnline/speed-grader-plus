@@ -1,0 +1,8 @@
+{
+  "canvas_url": "https://canvas.uw.edu",
+  "course": null,
+  "onepassword_item": null,
+  "ollama_url": "http://localhost:11434",
+  "ollama_model": "gemma4:26b-mlx",
+  "ollama_think": false
+}
